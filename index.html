@@ -8,6 +8,62 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="AutoAsistent">
+  <link id="apple-touch-icon-link" rel="apple-touch-icon" href="">
+  <link id="favicon-link" rel="icon" type="image/png" href="">
+  <script>
+    // Dynamické vygenerování ostré 180x180 PNG ikony pro plochu iPhonu (bez externích souborů)
+    (function () {
+      try {
+        var c = document.createElement('canvas');
+        c.width = 180;
+        c.height = 180;
+        var ctx = c.getContext('2d');
+        var grad = ctx.createLinearGradient(0, 0, 180, 180);
+        grad.addColorStop(0, '#1C1C1E');
+        grad.addColorStop(1, '#000000');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 180, 180);
+
+        ctx.lineWidth = 12;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#2C2C2E';
+        ctx.beginPath();
+        ctx.arc(90, 96, 56, Math.PI * 0.8, Math.PI * 2.2, false);
+        ctx.stroke();
+
+        var arcGrad = ctx.createLinearGradient(30, 130, 150, 50);
+        arcGrad.addColorStop(0, '#0A84FF');
+        arcGrad.addColorStop(1, '#30D158');
+        ctx.strokeStyle = arcGrad;
+        ctx.beginPath();
+        ctx.arc(90, 96, 56, Math.PI * 0.8, Math.PI * 1.95, false);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(90, 96);
+        ctx.lineTo(124, 66);
+        ctx.stroke();
+
+        ctx.fillStyle = '#0A84FF';
+        ctx.beginPath();
+        ctx.arc(90, 96, 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 22px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('AUTO', 90, 152);
+
+        var url = c.toDataURL('image/png');
+        var aLink = document.getElementById('apple-touch-icon-link');
+        var fLink = document.getElementById('favicon-link');
+        if (aLink) aLink.href = url;
+        if (fLink) fLink.href = url;
+      } catch (e) {}
+    })();
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
@@ -64,6 +120,12 @@
 
     const STORAGE_KEY = 'autoasistent_garage_v1';
 
+    const isIOSDevice = () => {
+      if (typeof navigator === 'undefined') return false;
+      return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    };
+
     const todayISO = () => {
       const d = new Date();
       const y = d.getFullYear();
@@ -74,10 +136,12 @@
 
     const uid = (prefix = 'id') => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
+    // Bezpečné čtení celých čísel (zvládne "145 200", "145.200" i "145,200" bez oříznutí na 145)
     const parseCleanInt = (val) => {
       if (val === null || val === undefined || val === '') return null;
-      const cleaned = String(val).replace(/\s+/g, '').replace(',', '.');
-      const num = parseInt(cleaned, 10);
+      const digitsOnly = String(val).replace(/[^\d]/g, '');
+      if (digitsOnly === '') return null;
+      const num = parseInt(digitsOnly, 10);
       return isNaN(num) ? null : num;
     };
 
@@ -98,12 +162,30 @@
       return `${parseInt(parts[2], 10)}. ${parseInt(parts[1], 10)}. ${parts[0]}`;
     };
 
+    // Výpočet rozdílu kalendářních dnů přes UTC (imunní vůči posunu zimního/letního času)
     const daysBetween = (fromISO, toISO) => {
       if (!fromISO || !toISO) return null;
-      const a = new Date(fromISO + 'T00:00:00');
-      const b = new Date(toISO + 'T00:00:00');
-      if (isNaN(a.getTime()) || isNaN(b.getTime())) return null;
-      return Math.round((b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24));
+      const p1 = fromISO.split('-').map(Number);
+      const p2 = toISO.split('-').map(Number);
+      if (p1.length !== 3 || p2.length !== 3) return null;
+      const utc1 = Date.UTC(p1[0], p1[1] - 1, p1[2]);
+      const utc2 = Date.UTC(p2[0], p2[1] - 1, p2[2]);
+      if (isNaN(utc1) || isNaN(utc2)) return null;
+      return Math.round((utc2 - utc1) / (1000 * 60 * 60 * 24));
+    };
+
+    // Přičtení měsíců bez přetečení konce měsíce (např. 31. 8. + 6 měs. -> 28. 2.)
+    const addMonthsISO = (isoStr, monthsToAdd) => {
+      if (!isoStr || !monthsToAdd) return '';
+      const parts = isoStr.split('-').map(Number);
+      if (parts.length !== 3) return '';
+      const [y, m, d] = parts;
+      const targetMonthIndex = (m - 1) + Number(monthsToAdd);
+      const targetYear = y + Math.floor(targetMonthIndex / 12);
+      const normalizedMonth = ((targetMonthIndex % 12) + 12) % 12;
+      const maxDayInMonth = new Date(targetYear, normalizedMonth + 1, 0).getDate();
+      const finalDay = Math.min(d, maxDayInMonth);
+      return `${targetYear}-${String(normalizedMonth + 1).padStart(2, '0')}-${String(finalDay).padStart(2, '0')}`;
     };
 
     const parseDotYear = (dotStr) => {
@@ -115,7 +197,6 @@
         if (asYear >= 1990 && asYear <= currentYear + 1) {
           return asYear;
         }
-        // Format DOT WWYY (např. 1422 -> 22 -> 2022)
         const week = parseInt(clean.slice(0, 2), 10);
         const yy = parseInt(clean.slice(2, 4), 10);
         if (week >= 1 && week <= 53) {
@@ -126,9 +207,104 @@
       return null;
     };
 
+    // Doporučení sezónního přezutí pneu podle data s předstihem (legislativa ČR: 1. 11. – 31. 3.)
+    const getTireSeasonAdvice = (activeSeason, todayStr, reminderEnabled = true) => {
+      if (!reminderEnabled || !todayStr) {
+        return { level: 'green', badge: null, hint: '', semaforText: null };
+      }
+      const [year, month, day] = todayStr.split('-').map(Number);
+      const nov1 = `${year}-11-01`;
+      const apr1 = `${year}-04-01`;
+
+      if (activeSeason === 'summer') {
+        // 1) Zimní období (1. 11. – 15. 3.): auto má stále letní pneu
+        if (month >= 11 || month <= 2 || (month === 3 && day <= 15)) {
+          return {
+            level: 'red',
+            badge: 'Přezout na zimní!',
+            hint: 'Zimní sezóna (1. 11. – 31. 3.) • Doporučeno přezout na zimní sadu',
+            semaforText: 'Pneumatiky: v zimní sezóně máte stále nastavenou letní sadu'
+          };
+        }
+        // 2) Druhá polovina března (16. 3. – 31. 3.): přezuto dříve na jaro -> nepenalizujeme červenou
+        if (month === 3 && day >= 16) {
+          return {
+            level: 'green',
+            badge: 'Připraveno na jaro',
+            hint: 'Do 31. 3. vyžadovány zimní pneu jen na sněhu, ledu či námraze',
+            semaforText: null
+          };
+        }
+        // 3) Podzimní předstih 21 dní před 1. 11. (11. 10. – 31. 10.)
+        const daysToNov1 = daysBetween(todayStr, nov1);
+        if (daysToNov1 !== null && daysToNov1 >= 1 && daysToNov1 <= 21) {
+          return {
+            level: 'orange',
+            badge: `Zima za ${daysToNov1} dní`,
+            hint: 'Od 1. 11. začíná zimní sezóna – čas objednat přezutí na zimní sadu',
+            semaforText: `Blíží se přezutí na zimní pneu (1. 11. za ${daysToNov1} dní)`
+          };
+        }
+        // 4) Běžné letní období (1. 4. – 10. 10.)
+        return {
+          level: 'green',
+          badge: 'Sezóna OK',
+          hint: 'Letní sezóna • Zimní povinnost začíná 1. 11.',
+          semaforText: null
+        };
+      } else {
+        // Aktivní ZIMNÍ sada ('winter')
+        // 1) Říjen – přezuto s předstihem na zimu
+        if (month === 10) {
+          return {
+            level: 'green',
+            badge: 'Připraveno na zimu',
+            hint: 'Zimní sada obuta s předstihem před 1. 11.',
+            semaforText: null
+          };
+        }
+        // 2) Zimní sezóna (1. 11. – 17. 3.)
+        if (month >= 11 || month <= 2 || (month === 3 && day <= 17)) {
+          return {
+            level: 'green',
+            badge: 'Sezóna OK',
+            hint: 'Zimní sezóna (do 31. 3.) • Doporučené přezutí na letní od 1. 4.',
+            semaforText: null
+          };
+        }
+        // 3) Jarní předstih 14 dní před 1. 4. (18. 3. – 31. 3.)
+        const daysToApr1 = daysBetween(todayStr, apr1);
+        if (daysToApr1 !== null && daysToApr1 >= 1 && daysToApr1 <= 14) {
+          return {
+            level: 'orange',
+            badge: `Jaro za ${daysToApr1} dní`,
+            hint: '31. 3. končí zimní sezóna – můžete plánovat přezutí na letní sadu',
+            semaforText: `Blíží se přezutí na letní pneu (od 1. 4., za ${daysToApr1} dní)`
+          };
+        }
+        // 4) Duben (1. 4. – 30. 4.) – hlavní měsíc pro přezutí na letní
+        if (month === 4) {
+          return {
+            level: 'orange',
+            badge: 'Čas na letní',
+            hint: 'Zimní období skončilo 31. 3. – doporučeno přezout na letní sadu',
+            semaforText: 'Pneumatiky: po 1. 4. je čas přezout ze zimní sady na letní'
+          };
+        }
+        // 5) Květen až září (1. 5. – 30. 9.) – jízda v létě na zimních
+        return {
+          level: 'red',
+          badge: 'Přezout na letní!',
+          hint: 'Letní období • Jízda na zimních pneu v teple zvyšuje opotřebení',
+          semaforText: 'Pneumatiky: v letním období máte stále nastavenou zimní sadu'
+        };
+      }
+    };
+
     const createDefaultCar = (name = 'Moje auto') => ({
       id: uid('car'),
       name,
+      seasonalTireReminder: true,
       odometer: {
         km: 0,
         updatedAt: ''
@@ -137,7 +313,8 @@
         lastChangeKm: null,
         lastChangeDate: '',
         intervalKm: 15000,
-        intervalMonths: 12
+        intervalMonths: 12,
+        lastHistoryId: null
       },
       activeTireSeason: 'summer',
       tires: {
@@ -179,6 +356,7 @@
       return {
         ...def,
         ...car,
+        seasonalTireReminder: car?.seasonalTireReminder !== false,
         odometer: { ...def.odometer, ...(car?.odometer || {}) },
         oil: { ...def.oil, ...(car?.oil || {}) },
         tires: {
@@ -197,16 +375,13 @@
       };
     };
 
-    // Export .ics přes Blob s text/calendar (spolehlivé otevření Apple Kalendáře v iOS PWA i Safari)
+    // Na iOS otevře přímo systémový dialog Apple Kalendáře (bez atributu download, který soubor jen ukládá do Souborů)
     const exportToAppleCalendar = (carName, deadlineTitle, isoDate, note = '') => {
       if (!isoDate) return false;
       const cleanDate = isoDate.replace(/-/g, '');
-      const d = new Date(isoDate + 'T00:00:00');
-      d.setDate(d.getDate() + 1);
-      const endY = d.getFullYear();
-      const endM = String(d.getMonth() + 1).padStart(2, '0');
-      const endD = String(d.getDate()).padStart(2, '0');
-      const cleanEndDate = `${endY}${endM}${endD}`;
+      const parts = isoDate.split('-').map(Number);
+      const nextDay = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + 1));
+      const cleanEndDate = `${nextDay.getUTCFullYear()}${String(nextDay.getUTCMonth() + 1).padStart(2, '0')}${String(nextDay.getUTCDate()).padStart(2, '0')}`;
 
       const nowStamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
       const summary = `${carName}: ${deadlineTitle}`.replace(/[,;\\]/g, ' ');
@@ -240,6 +415,17 @@
       ];
 
       const icsContent = icsLines.join('\r\n');
+
+      if (isIOSDevice()) {
+        const dataUri = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(icsContent);
+        const link = document.createElement('a');
+        link.href = dataUri;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        return true;
+      }
+
       const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -310,6 +496,10 @@
       const [historyModal, setHistoryModal] = useState(null);
       const [confirmDialog, setConfirmDialog] = useState(null);
 
+      // Lokální draft pro Nastavení (umožňuje pohodlně smazat celé pole na iOS klávesnici bez skákání nuly)
+      const [oilKmLimitDraft, setOilKmLimitDraft] = useState('15000');
+      const [oilMonthsLimitDraft, setOilMonthsLimitDraft] = useState('12');
+
       const fileInputRef = useRef(null);
 
       useEffect(() => {
@@ -338,6 +528,23 @@
         }));
       }, []);
 
+      const openSettings = () => {
+        setOilKmLimitDraft(String(activeCar.oil.intervalKm || 15000));
+        setOilMonthsLimitDraft(String(activeCar.oil.intervalMonths || 12));
+        setSettingsModal(true);
+      };
+
+      const commitSettingsDrafts = () => {
+        const kmLimit = parseCleanInt(oilKmLimitDraft) || 15000;
+        const monthsLimit = parseCleanInt(oilMonthsLimitDraft) || 12;
+        setOilKmLimitDraft(String(kmLimit));
+        setOilMonthsLimitDraft(String(monthsLimit));
+        updateActiveCar(c => ({
+          ...c,
+          oil: { ...c.oil, intervalKm: kmLimit, intervalMonths: monthsLimit }
+        }));
+      };
+
       const today = todayISO();
       const currentYear = new Date().getFullYear();
 
@@ -362,14 +569,8 @@
         let timeRatio = 0;
 
         if (hasDateData && Number(intervalMonths) > 0) {
-          const start = new Date(lastChangeDate + 'T00:00:00');
-          if (!isNaN(start.getTime())) {
-            const due = new Date(start);
-            due.setMonth(due.getMonth() + Number(intervalMonths));
-            const y = due.getFullYear();
-            const m = String(due.getMonth() + 1).padStart(2, '0');
-            const d = String(due.getDate()).padStart(2, '0');
-            dueDateISO = `${y}-${m}-${d}`;
+          dueDateISO = addMonthsISO(lastChangeDate, Number(intervalMonths));
+          if (dueDateISO) {
             const totalDays = Math.max(1, daysBetween(lastChangeDate, dueDateISO) || 365);
             const elapsedDays = Math.max(0, daysBetween(lastChangeDate, today) || 0);
             daysRemaining = daysBetween(today, dueDateISO);
@@ -387,6 +588,14 @@
           timeRatio
         };
       }, [activeCar.oil, activeCar.odometer.km, today]);
+
+      const tireSeasonAdvice = useMemo(() => {
+        return getTireSeasonAdvice(
+          activeCar.activeTireSeason,
+          today,
+          activeCar.seasonalTireReminder !== false
+        );
+      }, [activeCar.activeTireSeason, activeCar.seasonalTireReminder, today]);
 
       const deadlinesWithDays = useMemo(() => {
         return activeCar.deadlines
@@ -416,6 +625,7 @@
           else if (newLevel === 'orange' && level !== 'red') level = 'orange';
         };
 
+        // 1. Olej
         if (oilStatus.kmRemaining !== null) {
           if (oilStatus.kmRemaining <= 0) escalate('red', `Motorový olej přetažen o ${formatKm(Math.abs(oilStatus.kmRemaining))}`);
           else if (oilStatus.kmRemaining <= 1500) escalate('orange', `Výměna oleje za ${formatKm(oilStatus.kmRemaining)}`);
@@ -425,6 +635,12 @@
           else if (oilStatus.daysRemaining <= 30) escalate('orange', `Časový limit oleje za ${oilStatus.daysRemaining} dní`);
         }
 
+        // 2. Sezónní přezutí pneumatik podle data
+        if (tireSeasonAdvice.semaforText && (tireSeasonAdvice.level === 'orange' || tireSeasonAdvice.level === 'red')) {
+          escalate(tireSeasonAdvice.level, tireSeasonAdvice.semaforText);
+        }
+
+        // 3. Administrativa
         deadlinesWithDays.forEach(d => {
           if (d.daysLeft !== null) {
             if (d.daysLeft < 0) escalate('red', `${d.title}: po termínu (${Math.abs(d.daysLeft)} dní)`);
@@ -432,6 +648,7 @@
           }
         });
 
+        // 4. Stáří pneu (DOT >= 5 let)
         ['summer', 'winter'].forEach(season => {
           const t = activeCar.tires[season];
           const yr = parseDotYear(t.dot);
@@ -443,6 +660,7 @@
           }
         });
 
+        // 5. Baterie
         const bat = activeCar.components.battery;
         if (bat.installedDate) {
           const days = daysBetween(bat.installedDate, today);
@@ -453,6 +671,7 @@
           }
         }
 
+        // 6. Rozvody
         const tim = activeCar.components.timing;
         if (tim.hasInterval) {
           if (tim.changedKm !== null && tim.changedKm !== '' && Number(tim.intervalKm) > 0) {
@@ -461,21 +680,17 @@
             else if (remKm <= 10000) escalate('orange', `Rozvody motoru za ${formatKm(remKm)}`);
           }
           if (tim.changedDate && Number(tim.intervalYears) > 0) {
-            const d = new Date(tim.changedDate + 'T00:00:00');
-            if (!isNaN(d.getTime())) {
-              d.setFullYear(d.getFullYear() + Number(tim.intervalYears));
-              const dueISO = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-              const remDays = daysBetween(today, dueISO);
-              if (remDays !== null) {
-                if (remDays < 0) escalate('red', `Rozvody motoru přesáhly časový interval`);
-                else if (remDays <= 60) escalate('orange', `Časový limit rozvodů za ${remDays} dní`);
-              }
+            const dueISO = addMonthsISO(tim.changedDate, Number(tim.intervalYears) * 12);
+            const remDays = daysBetween(today, dueISO);
+            if (remDays !== null) {
+              if (remDays < 0) escalate('red', `Rozvody motoru přesáhly časový interval`);
+              else if (remDays <= 60) escalate('orange', `Časový limit rozvodů za ${remDays} dní`);
             }
           }
         }
 
         return { level, alerts };
-      }, [oilStatus, deadlinesWithDays, activeCar, currentYear, today]);
+      }, [oilStatus, tireSeasonAdvice, deadlinesWithDays, activeCar, currentYear, today]);
 
       const odometerAgeText = useMemo(() => {
         if (!activeCar.odometer.updatedAt) return 'Zatím nezapsáno';
@@ -483,6 +698,7 @@
         if (d === null) return formatDateCZ(activeCar.odometer.updatedAt);
         if (d === 0) return `Dnes (${formatDateCZ(activeCar.odometer.updatedAt)})`;
         if (d === 1) return `Před 1 dnem (${formatDateCZ(activeCar.odometer.updatedAt)})`;
+        if (d < 0) return formatDateCZ(activeCar.odometer.updatedAt);
         return `Před ${d} dny (${formatDateCZ(activeCar.odometer.updatedAt)})`;
       }, [activeCar.odometer.updatedAt, today]);
 
@@ -492,23 +708,46 @@
           .reduce((acc, item) => acc + (Number(item.cost) || 0), 0);
       }, [activeCar.serviceHistory, currentYear]);
 
-      const handleExportJSON = () => {
-        const payload = {
-          app: 'AutoAsistent',
-          version: 1,
-          exportedAt: new Date().toISOString(),
-          ...garage
-        };
-        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      // Export JSON s podporou nativního iOS Share Sheetu (Uložit do Souborů / iCloud Drive)
+      const downloadJsonFallback = (jsonString, filename) => {
+        const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.setAttribute('download', `autoasistent_zaloha_${today}.json`);
+        a.setAttribute('download', filename);
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         setTimeout(() => URL.revokeObjectURL(url), 3000);
         showToast('📦 Záloha připravena ke stažení');
+      };
+
+      const handleExportJSON = async (forceDirectDownload = false) => {
+        const payload = {
+          app: 'AutoAsistent',
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          ...garage
+        };
+        const jsonString = JSON.stringify(payload, null, 2);
+        const filename = `autoasistent_zaloha_${today}.json`;
+
+        if (!forceDirectDownload && isIOSDevice() && navigator.share && typeof File !== 'undefined') {
+          try {
+            const file = new File([jsonString], filename, { type: 'application/json' });
+            if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+              await navigator.share({
+                files: [file],
+                title: 'AutoAsistent – záloha garáže'
+              });
+              showToast('✅ Záloha vyexportována');
+              return;
+            }
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+          }
+        }
+        downloadJsonFallback(jsonString, filename);
       };
 
       const handleImportJSON = (e) => {
@@ -557,23 +796,33 @@
         showToast('✓ Tachometr aktualizován');
       };
 
-      // 2. Výměna oleje
+      // 2. Výměna oleje ('new' = nová výměna, 'edit' = oprava poslední výměny bez duplicity)
+      const [oilModalMode, setOilModalMode] = useState('new');
       const [oilKmInput, setOilKmInput] = useState('');
       const [oilDateInput, setOilDateInput] = useState(today);
       const [oilCostInput, setOilCostInput] = useState('');
       const [oilNoteInput, setOilNoteInput] = useState('');
       const [oilSaveToHistory, setOilSaveToHistory] = useState(true);
 
-      const openOilModal = () => {
-        setOilKmInput(activeCar.odometer.km > 0 ? String(activeCar.odometer.km) : '');
-        setOilDateInput(todayISO());
-        setOilCostInput('');
-        const savedOilParts = activeCar.parts
-          .filter(p => p.code && /olej|filtr/i.test(p.category))
-          .map(p => `${p.category}: ${p.code}`)
-          .join(', ');
-        setOilNoteInput(savedOilParts);
-        setOilSaveToHistory(true);
+      const openOilModal = (mode = 'new') => {
+        setOilModalMode(mode);
+        if (mode === 'edit' && oilStatus.configured) {
+          setOilKmInput(activeCar.oil.lastChangeKm !== null ? String(activeCar.oil.lastChangeKm) : '');
+          setOilDateInput(activeCar.oil.lastChangeDate || todayISO());
+          setOilCostInput('');
+          setOilNoteInput('');
+          setOilSaveToHistory(false);
+        } else {
+          setOilKmInput(activeCar.odometer.km > 0 ? String(activeCar.odometer.km) : '');
+          setOilDateInput(todayISO());
+          setOilCostInput('');
+          const savedOilParts = activeCar.parts
+            .filter(p => p.code && /olej|filtr/i.test(p.category))
+            .map(p => `${p.category}: ${p.code}`)
+            .join(', ');
+          setOilNoteInput(savedOilParts);
+          setOilSaveToHistory(true);
+        }
         setOilModal(true);
       };
 
@@ -584,14 +833,38 @@
           return;
         }
         const dateVal = oilDateInput || todayISO();
+
+        if (oilModalMode === 'edit') {
+          updateActiveCar(c => {
+            const linkedId = c.oil.lastHistoryId;
+            const updatedHistory = linkedId
+              ? c.serviceHistory.map(h => (h.id === linkedId ? { ...h, km: kmVal, date: dateVal } : h))
+              : c.serviceHistory;
+            return {
+              ...c,
+              oil: {
+                ...c.oil,
+                lastChangeKm: kmVal,
+                lastChangeDate: dateVal
+              },
+              serviceHistory: updatedHistory
+            };
+          });
+          setOilModal(false);
+          showToast('✓ Údaje poslední výměny opraveny');
+          return;
+        }
+
         const costVal = parseCleanInt(oilCostInput) || 0;
 
         updateActiveCar(c => {
+          const newHistoryId = oilSaveToHistory ? uid('srv') : c.oil.lastHistoryId;
           const newOdoKm = Math.max(Number(c.odometer.km) || 0, kmVal);
           const newHistory = oilSaveToHistory
             ? [
                 {
-                  id: uid('srv'),
+                  id: newHistoryId,
+                  isOilChange: true,
                   date: dateVal,
                   title: 'Výměna motorového oleje a filtru',
                   km: kmVal,
@@ -611,7 +884,8 @@
             oil: {
               ...c.oil,
               lastChangeKm: kmVal,
-              lastChangeDate: dateVal
+              lastChangeDate: dateVal,
+              lastHistoryId: newHistoryId
             },
             serviceHistory: newHistory
           };
@@ -928,13 +1202,21 @@
         const dateVal = historyForm.date || todayISO();
 
         updateActiveCar(c => {
-          const nextList = historyModal.mode === 'add'
+          const isNew = historyModal.mode === 'add';
+          const nextList = isNew
             ? [{ id: uid('srv'), date: dateVal, title: historyForm.title.trim(), km: kmVal, cost: costVal, note: historyForm.note.trim() }, ...c.serviceHistory]
             : c.serviceHistory.map(h => (h.id === historyModal.id ? { ...h, date: dateVal, title: historyForm.title.trim(), km: kmVal, cost: costVal, note: historyForm.note.trim() } : h));
 
+          // Pokud uživatel v Archivu opraví poslední záznam o výměně oleje, rovnou sesynchronizujeme i kartu Motorový olej
+          const isLinkedOilRecord = !isNew && c.oil.lastHistoryId && historyModal.id === c.oil.lastHistoryId;
+          const nextOil = isLinkedOilRecord
+            ? { ...c.oil, lastChangeKm: kmVal > 0 ? kmVal : c.oil.lastChangeKm, lastChangeDate: dateVal }
+            : c.oil;
+
           return {
             ...c,
-            odometer: kmVal > (Number(c.odometer.km) || 0) ? { km: kmVal, updatedAt: dateVal } : c.odometer,
+            oil: nextOil,
+            odometer: isNew && kmVal > (Number(c.odometer.km) || 0) ? { km: kmVal, updatedAt: dateVal } : c.odometer,
             serviceHistory: nextList
           };
         });
@@ -1003,7 +1285,7 @@
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSettingsModal(true)}
+                  onClick={openSettings}
                   aria-label="Nastavení a záloha"
                   className="bg-[#1C1C1E] border border-zinc-800 active:bg-[#2C2C2E] text-zinc-200 w-11 h-11 rounded-2xl flex items-center justify-center text-lg"
                 >
@@ -1084,18 +1366,30 @@
 
                 {/* MOTOROVÝ OLEJ */}
                 <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">Motorový olej</span>
                       <span className="text-xs text-zinc-500">
                         Interval {formatKm(activeCar.oil.intervalKm)} / {activeCar.oil.intervalMonths} měs.
                       </span>
                     </div>
-                    {activeCar.specs.oilSpec && (
-                      <span className="text-[11px] font-mono bg-[#2C2C2E] text-zinc-300 px-2.5 py-1 rounded-lg">
-                        {activeCar.specs.oilSpec}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {activeCar.specs.oilSpec && (
+                        <span className="text-[11px] font-mono bg-[#2C2C2E] text-zinc-300 px-2.5 py-1 rounded-lg">
+                          {activeCar.specs.oilSpec}
+                        </span>
+                      )}
+                      {oilStatus.configured && (
+                        <button
+                          type="button"
+                          onClick={() => openOilModal('edit')}
+                          title="Opravit poslední stav výměny"
+                          className="text-xs text-zinc-400 active:text-white px-2.5 py-1.5 rounded-lg bg-[#2C2C2E]"
+                        >
+                          ✏️
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {!oilStatus.configured ? (
@@ -1144,42 +1438,87 @@
 
                   <button
                     type="button"
-                    onClick={openOilModal}
+                    onClick={() => openOilModal('new')}
                     className="w-full py-3 rounded-2xl bg-[#0A84FF]/15 border border-[#0A84FF]/35 text-[#0A84FF] font-bold text-xs active:bg-[#0A84FF]/25 min-h-[44px]"
                   >
                     🛢️ Zapsat výměnu oleje
                   </button>
                 </div>
 
-                {/* PRÁVĚ OBUTO & NEJBLIŽŠÍ TERMÍN */}
+                {/* PRÁVĚ OBUTO (SE SEZÓNNÍM HLÍDÁNÍM PODLE DATA) & NEJBLIŽŠÍ TERMÍN */}
                 <div className="grid grid-cols-1 gap-4">
-                  <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">Právě obuto</span>
-                      <div className="flex items-center gap-2 mt-1">
-                        <span className="text-lg">{activeCar.activeTireSeason === 'summer' ? '☀️' : '❄️'}</span>
-                        <span className="font-bold text-base">
-                          {activeCar.activeTireSeason === 'summer' ? 'Letní sada' : 'Zimní sada'}
+                  <div
+                    className={`bg-[#1C1C1E] border rounded-3xl p-4 space-y-3 ${
+                      tireSeasonAdvice.level === 'red'
+                        ? 'border-[#FF453A]/50'
+                        : tireSeasonAdvice.level === 'orange'
+                        ? 'border-[#FF9F0A]/45'
+                        : 'border-zinc-800/90'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Právě obuto</span>
+                      {tireSeasonAdvice.badge && (
+                        <span
+                          className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg ${
+                            tireSeasonAdvice.level === 'red'
+                              ? 'bg-[#FF453A]/20 text-[#FF453A]'
+                              : tireSeasonAdvice.level === 'orange'
+                              ? 'bg-[#FF9F0A]/20 text-[#FF9F0A]'
+                              : 'bg-[#30D158]/15 text-[#30D158]'
+                          }`}
+                        >
+                          {tireSeasonAdvice.level === 'red' ? '⚠️ ' : tireSeasonAdvice.level === 'orange' ? '⏳ ' : '✓ '}
+                          {tireSeasonAdvice.badge}
                         </span>
-                        {activeTireAge !== null && activeTireAge >= 5 && (
-                          <span className="text-[11px] bg-[#FF9F0A]/20 text-[#FF9F0A] font-bold px-2 py-0.5 rounded-md">
-                            {activeTireAge} let
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-zinc-400 mt-0.5 truncate">
-                        {activeTireObj.brand || activeTireObj.size
-                          ? `${activeTireObj.brand || ''} ${activeTireObj.size ? `• ${activeTireObj.size}` : ''}`.trim()
-                          : 'Detaily sady vyplníte v záložce Auto'}
-                      </p>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleSwapTires}
-                      className="shrink-0 bg-[#2C2C2E] active:bg-zinc-700 text-white font-bold text-xs px-4 py-3 rounded-2xl min-h-[44px]"
-                    >
-                      Přezout
-                    </button>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-lg">{activeCar.activeTireSeason === 'summer' ? '☀️' : '❄️'}</span>
+                          <span className="font-bold text-base">
+                            {activeCar.activeTireSeason === 'summer' ? 'Letní sada' : 'Zimní sada'}
+                          </span>
+                          {activeTireAge !== null && activeTireAge >= 5 && (
+                            <span className="text-[11px] bg-[#FF9F0A]/20 text-[#FF9F0A] font-bold px-2 py-0.5 rounded-md">
+                              DOT {activeTireAge} let
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-0.5 truncate">
+                          {activeTireObj.brand || activeTireObj.size
+                            ? `${activeTireObj.brand || ''} ${activeTireObj.size ? `• ${activeTireObj.size}` : ''}`.trim()
+                            : 'Detaily sady vyplníte v záložce Auto'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSwapTires}
+                        className={`shrink-0 font-bold text-xs px-4 py-3 rounded-2xl min-h-[44px] transition-colors ${
+                          tireSeasonAdvice.level !== 'green'
+                            ? 'bg-[#0A84FF] active:opacity-85 text-white shadow-md shadow-[#0A84FF]/25'
+                            : 'bg-[#2C2C2E] active:bg-zinc-700 text-white'
+                        }`}
+                      >
+                        Přezout
+                      </button>
+                    </div>
+
+                    {tireSeasonAdvice.hint && (
+                      <div
+                        className={`text-xs pt-2 border-t border-zinc-800/80 ${
+                          tireSeasonAdvice.level === 'red'
+                            ? 'text-[#FF453A] font-medium'
+                            : tireSeasonAdvice.level === 'orange'
+                            ? 'text-[#FF9F0A]'
+                            : 'text-zinc-500'
+                        }`}
+                      >
+                        {tireSeasonAdvice.hint}
+                      </div>
+                    )}
                   </div>
 
                   <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 flex items-center justify-between gap-3">
@@ -1356,7 +1695,16 @@
 
                 {/* 3. SADY PNEUMATIK */}
                 <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3">
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Sady pneumatik</h2>
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Sady pneumatik</h2>
+                    <button
+                      type="button"
+                      onClick={handleSwapTires}
+                      className="text-xs font-bold text-[#0A84FF] px-3 py-1.5 -mr-2 rounded-xl active:bg-[#2C2C2E]"
+                    >
+                      Přezout Léto/Zima
+                    </button>
+                  </div>
                   {['summer', 'winter'].map(season => {
                     const t = activeCar.tires[season];
                     const yr = parseDotYear(t.dot);
@@ -1371,12 +1719,23 @@
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span>{season === 'summer' ? '☀️' : '❄️'}</span>
                             <span className="font-bold text-sm">{season === 'summer' ? 'Letní sada' : 'Zimní sada'}</span>
                             {isMounted && (
                               <span className="text-[10px] font-bold uppercase bg-[#0A84FF]/20 text-[#0A84FF] px-2 py-0.5 rounded-md">
                                 Obuto
+                              </span>
+                            )}
+                            {isMounted && tireSeasonAdvice.level !== 'green' && tireSeasonAdvice.badge && (
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                                  tireSeasonAdvice.level === 'red'
+                                    ? 'bg-[#FF453A]/20 text-[#FF453A]'
+                                    : 'bg-[#FF9F0A]/20 text-[#FF9F0A]'
+                                }`}
+                              >
+                                {tireSeasonAdvice.badge}
                               </span>
                             )}
                           </div>
@@ -1457,7 +1816,7 @@
                               type="button"
                               onClick={() => {
                                 exportToAppleCalendar(activeCar.name, item.title, item.date, item.note);
-                                showToast('📅 Otevírám událost pro Apple Kalendář');
+                                showToast('📅 Otevírám Apple Kalendář');
                               }}
                               className="text-xs text-[#0A84FF] font-bold px-3 py-2 rounded-xl bg-[#0A84FF]/15 active:bg-[#0A84FF]/25 min-h-[40px] flex items-center gap-1"
                             >
@@ -1807,10 +2166,19 @@
           {/* MODÁL: NASTAVENÍ & ZÁLOHA */}
           {settingsModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[85vh] overflow-y-auto modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">Nastavení & Záloha</h3>
-                  <button type="button" onClick={() => setSettingsModal(false)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      commitSettingsDrafts();
+                      setSettingsModal(false);
+                    }}
+                    className="text-zinc-400 p-2 text-lg font-bold"
+                  >
+                    ✕
+                  </button>
                 </div>
 
                 <div className="space-y-2">
@@ -1823,11 +2191,15 @@
                       <input
                         type="text"
                         inputMode="numeric"
-                        value={activeCar.oil.intervalKm}
+                        value={oilKmLimitDraft}
                         onChange={e => {
-                          const v = parseCleanInt(e.target.value) || 0;
-                          updateActiveCar(c => ({ ...c, oil: { ...c.oil, intervalKm: v } }));
+                          setOilKmLimitDraft(e.target.value);
+                          const v = parseCleanInt(e.target.value);
+                          if (v && v > 0) {
+                            updateActiveCar(c => ({ ...c, oil: { ...c.oil, intervalKm: v } }));
+                          }
                         }}
+                        onBlur={commitSettingsDrafts}
                         className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 font-mono font-bold text-white outline-none"
                       />
                     </div>
@@ -1836,28 +2208,60 @@
                       <input
                         type="text"
                         inputMode="numeric"
-                        value={activeCar.oil.intervalMonths}
+                        value={oilMonthsLimitDraft}
                         onChange={e => {
-                          const v = parseCleanInt(e.target.value) || 0;
-                          updateActiveCar(c => ({ ...c, oil: { ...c.oil, intervalMonths: v } }));
+                          setOilMonthsLimitDraft(e.target.value);
+                          const v = parseCleanInt(e.target.value);
+                          if (v && v > 0) {
+                            updateActiveCar(c => ({ ...c, oil: { ...c.oil, intervalMonths: v } }));
+                          }
                         }}
+                        onBlur={commitSettingsDrafts}
                         className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 font-mono font-bold text-white outline-none"
                       />
                     </div>
                   </div>
                 </div>
 
+                {/* Přepínač sezónního hlídání přezutí pneu */}
+                <div className="bg-[#2C2C2E] p-3.5 rounded-2xl flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-sm font-bold block">Hlídání přezutí Léto / Zima</span>
+                    <span className="text-[11px] text-zinc-400 block">
+                      Upozorní s předstihem na 1. 11. a 1. 4. (vypněte u celoročních pneu)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveCar(c => ({
+                        ...c,
+                        seasonalTireReminder: c.seasonalTireReminder === false
+                      }))
+                    }
+                    className={`w-12 h-7 rounded-full p-0.5 shrink-0 transition-colors ${
+                      activeCar.seasonalTireReminder !== false ? 'bg-[#30D158]' : 'bg-zinc-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-6 h-6 rounded-full bg-white transition-transform ${
+                        activeCar.seasonalTireReminder !== false ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
                 <div className="pt-3 border-t border-zinc-800 space-y-2.5">
                   <span className="text-xs font-bold uppercase text-zinc-400 block">Záloha dat (iCloud Drive / Soubory)</span>
-                  <p className="text-xs text-zinc-400">
-                    Všechna data všech aut v garáži jsou uložena offline ve vašem iPhonu. Doporučujeme občas uložit JSON zálohu do Souborů.
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    iPhone odděluje paměť Safari a ikony na ploše – používejte aplikaci přímo z plochy a občas uložte zálohu na iCloud Drive.
                   </p>
                   <button
                     type="button"
-                    onClick={handleExportJSON}
+                    onClick={() => handleExportJSON(false)}
                     className="w-full py-3.5 rounded-2xl bg-[#0A84FF] text-white font-bold text-sm active:opacity-85 min-h-[46px]"
                   >
-                    Exportovat zálohu (.json)
+                    Uložit / Sdílet zálohu (.json)
                   </button>
                   <button
                     type="button"
@@ -1881,7 +2285,7 @@
           {/* MODÁL: ZÁPIS TACHOMETRU */}
           {kmModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">Zapsat stav tachometru</h3>
                   <button type="button" onClick={() => setKmModal(false)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
@@ -1892,10 +2296,9 @@
                     <input
                       type="text"
                       inputMode="numeric"
-                      pattern="[0-9 ]*"
                       value={kmInput}
                       onChange={e => setKmInput(e.target.value)}
-                      placeholder="Např. 145200"
+                      placeholder="Např. 145 200"
                       className="w-full bg-black border border-zinc-700 rounded-xl px-4 py-3 font-mono text-lg font-bold text-white outline-none focus:border-[#0A84FF]"
                     />
                   </div>
@@ -1922,9 +2325,31 @@
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
               <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                  <h3 className="font-bold text-base">Zapsat výměnu oleje</h3>
+                  <h3 className="font-bold text-base">
+                    {oilModalMode === 'edit' ? 'Opravit poslední výměnu oleje' : 'Zapsat výměnu oleje'}
+                  </h3>
                   <button type="button" onClick={() => setOilModal(false)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
                 </div>
+
+                {oilStatus.configured && (
+                  <div className="grid grid-cols-2 p-1 rounded-2xl bg-black border border-zinc-800 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => openOilModal('new')}
+                      className={`py-2 rounded-xl ${oilModalMode === 'new' ? 'bg-[#0A84FF] text-white' : 'text-zinc-400'}`}
+                    >
+                      Nová výměna
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openOilModal('edit')}
+                      className={`py-2 rounded-xl ${oilModalMode === 'edit' ? 'bg-[#2C2C2E] text-white' : 'text-zinc-400'}`}
+                    >
+                      Opravit poslední
+                    </button>
+                  </div>
+                )}
+
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-2">
                     <div>
@@ -1948,40 +2373,51 @@
                       />
                     </div>
                   </div>
-                  <div>
-                    <label className="text-xs text-zinc-400 block mb-1">Cena celkem (Kč – volitelné)</label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={oilCostInput}
-                      onChange={e => setOilCostInput(e.target.value)}
-                      placeholder="Např. 2400"
-                      className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-zinc-400 block mb-1">Použitý olej / filtry (poznámka do archivu)</label>
-                    <textarea
-                      rows="2"
-                      value={oilNoteInput}
-                      onChange={e => setOilNoteInput(e.target.value)}
-                      placeholder="Automaticky se předvyplní z vašich Spotřebních dílů"
-                      className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none"
-                    />
-                  </div>
-                  <label className="flex items-center gap-3 text-xs text-zinc-300 py-1">
-                    <input
-                      type="checkbox"
-                      checked={oilSaveToHistory}
-                      onChange={e => setOilSaveToHistory(e.target.checked)}
-                      className="w-5 h-5 rounded accent-[#0A84FF]"
-                    />
-                    <span>Rovnou uložit záznam i do Archivu oprav</span>
-                  </label>
+
+                  {oilModalMode === 'new' ? (
+                    <>
+                      <div>
+                        <label className="text-xs text-zinc-400 block mb-1">Cena celkem (Kč – volitelné)</label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={oilCostInput}
+                          onChange={e => setOilCostInput(e.target.value)}
+                          placeholder="Např. 2400"
+                          className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-zinc-400 block mb-1">Použitý olej / filtry (poznámka do archivu)</label>
+                        <textarea
+                          rows="2"
+                          value={oilNoteInput}
+                          onChange={e => setOilNoteInput(e.target.value)}
+                          placeholder="Automaticky se předvyplní z vašich Spotřebních dílů"
+                          className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none"
+                        />
+                      </div>
+                      <label className="flex items-center gap-3 text-xs text-zinc-300 py-1">
+                        <input
+                          type="checkbox"
+                          checked={oilSaveToHistory}
+                          onChange={e => setOilSaveToHistory(e.target.checked)}
+                          className="w-5 h-5 rounded accent-[#0A84FF]"
+                        />
+                        <span>Rovnou uložit záznam i do Archivu oprav</span>
+                      </label>
+                    </>
+                  ) : (
+                    <p className="text-xs text-zinc-400">
+                      Upraví stav km a datum poslední výměny oleje bez vytváření duplicitního záznamu v Archivu oprav.
+                    </p>
+                  )}
                 </div>
                 <div className="flex gap-2 pt-2">
                   <button type="button" onClick={() => setOilModal(false)} className="flex-1 py-3 bg-[#2C2C2E] text-zinc-300 rounded-2xl font-bold text-sm">Zrušit</button>
-                  <button type="button" onClick={saveOilModal} className="flex-1 py-3 bg-[#0A84FF] text-white rounded-2xl font-bold text-sm">Uložit výměnu</button>
+                  <button type="button" onClick={saveOilModal} className="flex-1 py-3 bg-[#0A84FF] text-white rounded-2xl font-bold text-sm">
+                    {oilModalMode === 'edit' ? 'Uložit opravu' : 'Uložit výměnu'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -2040,7 +2476,7 @@
           {/* MODÁL: SPOTŘEBNÍ DÍL */}
           {partModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">{partModal.mode === 'add' ? 'Přidat spotřební díl' : 'Upravit díl'}</h3>
                   <button type="button" onClick={() => setPartModal(null)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
@@ -2100,7 +2536,7 @@
           {/* MODÁL: SADA PNEUMATIK */}
           {tireModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">{tireModal === 'summer' ? '☀️ Letní pneumatiky' : '❄️ Zimní pneumatiky'}</h3>
                   <button type="button" onClick={() => setTireModal(null)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
@@ -2136,7 +2572,7 @@
           {/* MODÁL: ADMINISTRATIVNÍ TERMÍN */}
           {deadlineModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">{deadlineModal.mode === 'add' ? 'Nový termín' : 'Upravit termín'}</h3>
                   <button type="button" onClick={() => setDeadlineModal(null)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
@@ -2178,7 +2614,7 @@
           {/* MODÁL: BATERIE / ROZVODY */}
           {componentModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">{componentModal === 'battery' ? '🔋 Autobaterie' : '⚙️ Rozvody motoru'}</h3>
                   <button type="button" onClick={() => setComponentModal(null)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
@@ -2254,7 +2690,7 @@
           {/* MODÁL: PLÁNOVANÝ ÚKOL */}
           {planModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">{planModal.mode === 'add' ? 'Přidat do plánu' : 'Upravit plán'}</h3>
                   <button type="button" onClick={() => setPlanModal(null)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
@@ -2290,7 +2726,7 @@
           {/* MODÁL: DOKONČENÍ PLÁNU -> PŘESUN DO ARCHIVU */}
           {completePlanModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">Dokončit a přesunout do archivu</h3>
                   <button type="button" onClick={() => setCompletePlanModal(null)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
