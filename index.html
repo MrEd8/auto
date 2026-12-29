@@ -123,6 +123,7 @@
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
 
     const STORAGE_KEY = 'autoasistent_garage_v1';
+    const CLOUD_STORAGE_KEY = 'autoasistent_cloud_v1';
 
     const VEHICLE_TYPES = {
       car: {
@@ -263,7 +264,229 @@
       return `${y}-${m}-${day}`;
     };
 
+    const formatDateTimeCZ = (ts) => {
+      if (!ts) return 'Neznámý čas';
+      const d = new Date(Number(ts));
+      if (isNaN(d.getTime())) return 'Neznámý čas';
+      return d.toLocaleString('cs-CZ', {
+        day: 'numeric',
+        month: 'numeric',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    };
+
     const uid = (prefix = 'id') => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const generateRandomCloudKey = () => {
+      const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+      const pickBlock = (len) => {
+        let out = '';
+        if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+          const arr = new Uint8Array(len);
+          crypto.getRandomValues(arr);
+          for (let i = 0; i < len; i++) out += chars[arr[i] % chars.length];
+          return out;
+        }
+        for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+        return out;
+      };
+      return `auto-${pickBlock(4)}-${pickBlock(4)}-${pickBlock(4)}`;
+    };
+
+    // Vygeneruje kompletní kód pro Google Apps Script s rovnou předvyplněným bezpečnostním klíčem uživatele
+    const buildGoogleAppsScriptCode = (secretKey) => {
+      const safeKeyLiteral = JSON.stringify(String(secretKey || '').trim());
+      return [
+        '// ================================================================',
+        '// AutoAsistent – Skript pro synchronizaci s vlastní Google Tabulkou',
+        '// Vložte do: Rozšíření -> Apps Script, uložte a dejte Nasadit -> Nové nasazení',
+        '// ================================================================',
+        `const SECRET_KEY = ${safeKeyLiteral};`,
+        '',
+        'function doGet() {',
+        '  return ContentService',
+        '    .createTextOutput("AutoAsistent Cloud API běží v pořádku. Tento odkaz (/exec) vložte do Nastavení v aplikaci AutoAsistent.")',
+        '    .setMimeType(ContentService.MimeType.TEXT);',
+        '}',
+        '',
+        'function doPost(e) {',
+        '  const lock = LockService.getScriptLock();',
+        '  lock.waitLock(15000);',
+        '  try {',
+        '    const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : "{}";',
+        '    const body = JSON.parse(raw);',
+        '',
+        '    if (!SECRET_KEY || SECRET_KEY.length < 4 || body.key !== SECRET_KEY) {',
+        '      return jsonResponse({ ok: false, error: "INVALID_KEY" });',
+        '    }',
+        '',
+        '    const ss = SpreadsheetApp.getActiveSpreadsheet();',
+        '    let dataSheet = ss.getSheetByName("Data_System");',
+        '',
+        '    if (body.action === "pull") {',
+        '      const current = readStoredGarage(dataSheet);',
+        '      if (!current) {',
+        '        return jsonResponse({ ok: true, hasData: false, updatedAt: 0 });',
+        '      }',
+        '      return jsonResponse({',
+        '        ok: true,',
+        '        hasData: true,',
+        '        updatedAt: current.updatedAt,',
+        '        garage: current.garage',
+        '      });',
+        '    }',
+        '',
+        '    if (body.action === "push") {',
+        '      if (!body.garage || !Array.isArray(body.garage.cars)) {',
+        '        return jsonResponse({ ok: false, error: "INVALID_PAYLOAD" });',
+        '      }',
+        '      const current = readStoredGarage(dataSheet);',
+        '      const baseTs = Number(body.baseUpdatedAt || 0);',
+        '      if (!body.force && current && current.updatedAt > 0 && baseTs < current.updatedAt) {',
+        '        return jsonResponse({',
+        '          ok: false,',
+        '          error: "CONFLICT",',
+        '          cloudUpdatedAt: current.updatedAt,',
+        '          garage: current.garage',
+        '        });',
+        '      }',
+        '',
+        '      if (!dataSheet) {',
+        '        dataSheet = ss.insertSheet("Data_System");',
+        '      }',
+        '      const newUpdatedAt = Number(body.updatedAt) || Date.now();',
+        '      const payloadToStore = {',
+        '        cars: body.garage.cars,',
+        '        activeCarId: body.garage.activeCarId,',
+        '        updatedAt: newUpdatedAt',
+        '      };',
+        '      const jsonStr = JSON.stringify(payloadToStore);',
+        '      dataSheet.clearContents();',
+        '      dataSheet.getRange(1, 1, 1, 4).setValues([[',
+        '        "AutoAsistent_System_Data_v1",',
+        '        newUpdatedAt,',
+        '        new Date(newUpdatedAt).toISOString(),',
+        '        "Systémový list aplikace – neupravujte ručně"',
+        '      ]]);',
+        '',
+        '      const chunkSize = 40000;',
+        '      const chunks = [];',
+        '      for (let i = 0; i < jsonStr.length; i += chunkSize) {',
+        '        chunks.push([jsonStr.slice(i, i + chunkSize)]);',
+        '      }',
+        '      if (chunks.length > 0) {',
+        '        dataSheet.getRange(2, 1, chunks.length, 1).setValues(chunks);',
+        '      }',
+        '',
+        '      try {',
+        '        updateReadableOverview(ss, payloadToStore, newUpdatedAt);',
+        '      } catch (overviewErr) {}',
+        '',
+        '      return jsonResponse({ ok: true, updatedAt: newUpdatedAt });',
+        '    }',
+        '',
+        '    return jsonResponse({ ok: false, error: "UNKNOWN_ACTION" });',
+        '  } catch (err) {',
+        '    return jsonResponse({ ok: false, error: String(err && err.message ? err.message : err) });',
+        '  } finally {',
+        '    lock.releaseLock();',
+        '  }',
+        '}',
+        '',
+        'function readStoredGarage(dataSheet) {',
+        '  if (!dataSheet) return null;',
+        '  const lastRow = dataSheet.getLastRow();',
+        '  if (lastRow < 2) return null;',
+        '  const updatedAt = Number(dataSheet.getRange(1, 2).getValue()) || 0;',
+        '  const parts = dataSheet.getRange(2, 1, lastRow - 1, 1).getValues();',
+        '  const rawJson = parts.map(function(r) { return r[0] || ""; }).join("");',
+        '  if (!rawJson) return null;',
+        '  return { updatedAt: updatedAt, garage: JSON.parse(rawJson) };',
+        '}',
+        '',
+        'function updateReadableOverview(ss, garage, updatedAt) {',
+        '  let sheet = ss.getSheetByName("Přehled");',
+        '  if (!sheet) {',
+        '    sheet = ss.insertSheet("Přehled", 0);',
+        '  }',
+        '  sheet.clearContents();',
+        '  const typeLabels = { car: "Auto", moto: "Motorka", trailer: "Vozík", machine: "Stroj / Jiné" };',
+        '  const rows = [];',
+        '  const pad = function(arr) {',
+        '    const copy = arr.slice(0, 6);',
+        '    while (copy.length < 6) copy.push("");',
+        '    rows.push(copy);',
+        '  };',
+        '',
+        '  pad(["AutoAsistent – Přehled garáže", "", "", "Poslední synchronizace:", new Date(updatedAt).toLocaleString("cs-CZ"), ""]);',
+        '  pad([]);',
+        '  pad(["VOZIDLA A TECHNIKA", "Druh", "SPZ / Model", "VIN / Výr. č.", "Stav (km / Mth)", "Poslední výměna oleje"]);',
+        '',
+        '  const cars = Array.isArray(garage.cars) ? garage.cars : [];',
+        '  cars.forEach(function(c) {',
+        '    const unit = c.type === "machine" ? "Mth" : "km";',
+        '    const stateStr = c.type === "trailer" ? "—" : ((c.odometer && c.odometer.km ? c.odometer.km : 0) + " " + unit);',
+        '    const oilStr = (c.type === "trailer" || !c.oil || (!c.oil.lastChangeDate && !c.oil.lastChangeKm))',
+        '      ? "—"',
+        '      : ((c.oil.lastChangeDate || "") + (c.oil.lastChangeKm ? " (" + c.oil.lastChangeKm + " " + unit + ")" : ""));',
+        '    pad([c.name || "", typeLabels[c.type] || "Auto", (c.specs && c.specs.spz) || "", (c.specs && c.specs.vin) || "", stateStr, oilStr]);',
+        '  });',
+        '',
+        '  pad([]);',
+        '  pad(["SLEDOVANÉ TERMÍNY A DOKLADY", "Událost", "Platnost do", "Poznámka", "", ""]);',
+        '  cars.forEach(function(c) {',
+        '    (c.deadlines || []).forEach(function(d) {',
+        '      if (d.date || d.note) {',
+        '        pad([c.name || "", d.title || "", d.date || "", d.note || "", "", ""]);',
+        '      }',
+        '    });',
+        '  });',
+        '',
+        '  pad([]);',
+        '  pad(["PLÁNOVANÁ ÚDRŽBA (ČEKÁ MĚ)", "Úkol", "Cíl", "Odhad ceny (Kč)", "Poznámka", ""]);',
+        '  cars.forEach(function(c) {',
+        '    const unit = c.type === "machine" ? "Mth" : "km";',
+        '    (c.plannedTasks || []).forEach(function(t) {',
+        '      pad([c.name || "", t.title || "", t.targetKm ? (t.targetKm + " " + unit) : "", t.estimatedCost || "", t.note || "", ""]);',
+        '    });',
+        '  });',
+        '',
+        '  pad([]);',
+        '  pad(["ARCHIV OPRAV A SERVISU", "Datum", "Úkon / Oprava", "Stav", "Cena (Kč)", "Poznámka"]);',
+        '  const allHistory = [];',
+        '  cars.forEach(function(c) {',
+        '    const unit = c.type === "machine" ? "Mth" : "km";',
+        '    (c.serviceHistory || []).forEach(function(h) {',
+        '      allHistory.push({',
+        '        carName: c.name || "",',
+        '        date: h.date || "",',
+        '        title: h.title || "",',
+        '        kmStr: (c.type !== "trailer" && h.km > 0) ? (h.km + " " + unit) : "—",',
+        '        cost: h.cost || 0,',
+        '        note: h.note || ""',
+        '      });',
+        '    });',
+        '  });',
+        '  allHistory.sort(function(a, b) { return (b.date || "").localeCompare(a.date || ""); });',
+        '  allHistory.forEach(function(item) {',
+        '    pad([item.carName, item.date, item.title, item.kmStr, item.cost, item.note]);',
+        '  });',
+        '',
+        '  if (rows.length > 0) {',
+        '    sheet.getRange(1, 1, rows.length, 6).setValues(rows);',
+        '    sheet.getRange(1, 1, 1, 6).setFontWeight("bold");',
+        '  }',
+        '}',
+        '',
+        'function jsonResponse(obj) {',
+        '  return ContentService',
+        '    .createTextOutput(JSON.stringify(obj))',
+        '    .setMimeType(ContentService.MimeType.JSON);',
+        '}'
+      ].join('\n');
+    };
 
     const parseCleanInt = (val) => {
       if (val === null || val === undefined || val === '') return null;
@@ -648,6 +871,35 @@
       }
     };
 
+    // Bez-preflightový POST požadavek na Google Apps Script Web App (kompatibilní s iOS Safari / PWA)
+    const callAppsScriptApi = async (scriptUrl, payloadObj) => {
+      const res = await fetch(scriptUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        body: JSON.stringify(payloadObj)
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP_${res.status}`);
+      }
+      const text = await res.text();
+      try {
+        return JSON.parse(text);
+      } catch (e) {
+        throw new Error('NOT_JSON_RESPONSE');
+      }
+    };
+
+    // Extrakce URL a KLÍČE pokud uživatel vloží celou zprávu pro druhý telefon najednou
+    const parsePairingInput = (rawText) => {
+      if (!rawText) return null;
+      const urlMatch = rawText.match(/https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec/);
+      const keyMatch = rawText.match(/(?:KLÍČ|KLIC|KEY)\s*:\s*([^\s\r\n]+)/i);
+      if (urlMatch && keyMatch) {
+        return { url: urlMatch[0].trim(), key: keyMatch[1].trim() };
+      }
+      return null;
+    };
+
     function App() {
       const [garage, setGarage] = useState(() => {
         try {
@@ -657,13 +909,49 @@
             if (Array.isArray(parsed.cars) && parsed.cars.length > 0) {
               const cars = parsed.cars.map(normalizeCar);
               const activeId = cars.some(c => c.id === parsed.activeCarId) ? parsed.activeCarId : cars[0].id;
-              return { cars, activeCarId: activeId };
+              const updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 1;
+              return { cars, activeCarId: activeId, updatedAt };
             }
           }
         } catch (e) {}
         const first = createDefaultCar('Moje auto', 'car');
-        return { cars: [first], activeCarId: first.id };
+        return { cars: [first], activeCarId: first.id, updatedAt: 0 };
       });
+
+      const [cloudConfig, setCloudConfig] = useState(() => {
+        try {
+          const raw = localStorage.getItem(CLOUD_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            return {
+              enabled: Boolean(parsed.enabled && parsed.scriptUrl && parsed.secretKey),
+              scriptUrl: String(parsed.scriptUrl || ''),
+              secretKey: String(parsed.secretKey || ''),
+              lastSyncedAt: Number(parsed.lastSyncedAt || 0),
+              lastSyncCheck: String(parsed.lastSyncCheck || ''),
+              pendingPush: Boolean(parsed.pendingPush)
+            };
+          }
+        } catch (e) {}
+        return {
+          enabled: false,
+          scriptUrl: '',
+          secretKey: '',
+          lastSyncedAt: 0,
+          lastSyncCheck: '',
+          pendingPush: false
+        };
+      });
+
+      const [syncState, setSyncState] = useState('idle'); // 'idle' | 'syncing' | 'error'
+      const [syncErrorText, setSyncErrorText] = useState('');
+      const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
+
+      // Draft pole pro Cloud v Nastavení
+      const [cloudUrlDraft, setCloudUrlDraft] = useState('');
+      const [cloudKeyDraft, setCloudKeyDraft] = useState('');
+      const [showCloudGuide, setShowCloudGuide] = useState(false);
+      const [cloudConflictModal, setCloudConflictModal] = useState(null);
 
       const [tab, setTab] = useState('overview');
       const [toast, setToast] = useState('');
@@ -699,8 +987,12 @@
       const [oilMonthsLimitDraft, setOilMonthsLimitDraft] = useState('12');
 
       const fileInputRef = useRef(null);
+      const garageRef = useRef(garage);
+      const cloudRef = useRef(cloudConfig);
+      const syncInFlightRef = useRef(false);
 
       useEffect(() => {
+        garageRef.current = garage;
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(garage));
         } catch (e) {
@@ -708,12 +1000,401 @@
         }
       }, [garage]);
 
+      useEffect(() => {
+        cloudRef.current = cloudConfig;
+        try {
+          localStorage.setItem(CLOUD_STORAGE_KEY, JSON.stringify(cloudConfig));
+        } catch (e) {}
+      }, [cloudConfig]);
+
       const showToast = useCallback((msg) => {
         setToast(msg);
         setTimeout(() => {
           setToast(prev => (prev === msg ? '' : prev));
-        }, 2800);
+        }, 2900);
       }, []);
+
+      // Společná funkce pro jakoukoli změnu dat garáže (zvedne časové razítko updatedAt a označí změnu k odeslání do cloudu)
+      const mutateGarageData = useCallback((producer) => {
+        const stamp = Date.now();
+        setGarage(prev => {
+          const next = producer(prev, stamp);
+          return { ...next, updatedAt: stamp };
+        });
+        setCloudConfig(prev => (prev.enabled ? { ...prev, pendingPush: true } : prev));
+      }, []);
+
+      // Aplikuje data stažená z Google Tabulky do telefonu bez vyvolání falešného pendingPush
+      const applyCloudGarageToLocal = useCallback((remoteGarage, remoteUpdatedAt, nextUrl, nextKey) => {
+        const normalizedCars = (remoteGarage?.cars || []).map(normalizeCar);
+        if (normalizedCars.length === 0) return;
+        const ts = Number(remoteUpdatedAt) || Date.now();
+        setGarage(prev => {
+          const keepLocalActive = normalizedCars.some(c => c.id === prev.activeCarId)
+            ? prev.activeCarId
+            : (normalizedCars.some(c => c.id === remoteGarage.activeCarId) ? remoteGarage.activeCarId : normalizedCars[0].id);
+          return {
+            cars: normalizedCars,
+            activeCarId: keepLocalActive,
+            updatedAt: ts
+          };
+        });
+        setCloudConfig(prev => ({
+          ...prev,
+          enabled: true,
+          scriptUrl: nextUrl || prev.scriptUrl,
+          secretKey: nextKey || prev.secretKey,
+          lastSyncedAt: ts,
+          lastSyncCheck: formatDateTimeCZ(Date.now()),
+          pendingPush: false
+        }));
+        setSyncState('idle');
+        setSyncErrorText('');
+      }, []);
+
+      // Hlavní synchronizační funkce (automatická i ruční přes ikonku mráčku)
+      const syncWithCloud = useCallback(async ({ manual = false, forcePush = false } = {}) => {
+        const cfg = cloudRef.current;
+        if (!cfg.enabled || !cfg.scriptUrl || !cfg.secretKey) return;
+        if (syncInFlightRef.current) return;
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setIsOnline(false);
+          if (manual) showToast('📴 Jste offline – změny se odešlou po připojení');
+          return;
+        }
+
+        syncInFlightRef.current = true;
+        setSyncState('syncing');
+        if (manual) showToast('☁️ Synchronizuji s Google Tabulkou...');
+
+        try {
+          const localGarage = garageRef.current;
+
+          if (forcePush) {
+            const pushStamp = Math.max(Number(localGarage.updatedAt) || 0, Date.now());
+            const pushRes = await callAppsScriptApi(cfg.scriptUrl, {
+              action: 'push',
+              key: cfg.secretKey,
+              force: true,
+              updatedAt: pushStamp,
+              garage: { ...localGarage, updatedAt: pushStamp }
+            });
+            if (!pushRes.ok) throw new Error(pushRes.error || 'PUSH_FAILED');
+
+            const finalTs = Number(pushRes.updatedAt) || pushStamp;
+            setGarage(prev => ({ ...prev, updatedAt: finalTs }));
+            setCloudConfig(prev => ({
+              ...prev,
+              lastSyncedAt: finalTs,
+              lastSyncCheck: formatDateTimeCZ(Date.now()),
+              pendingPush: false
+            }));
+            setSyncState('idle');
+            setSyncErrorText('');
+            showToast('☁️ Google Tabulka byla aktualizována daty z telefonu');
+            return;
+          }
+
+          // 1. Nejprve zjistíme stav v Google Tabulce
+          const pullRes = await callAppsScriptApi(cfg.scriptUrl, {
+            action: 'pull',
+            key: cfg.secretKey
+          });
+
+          if (!pullRes.ok) {
+            if (pullRes.error === 'INVALID_KEY') {
+              setSyncState('error');
+              setSyncErrorText('Nesprávný bezpečnostní klíč (zkontrolujte Nastavení).');
+              if (manual) showToast('❌ Nesprávný bezpečnostní klíč cloudu');
+              return;
+            }
+            throw new Error(pullRes.error || 'PULL_FAILED');
+          }
+
+          const cloudHasData = Boolean(pullRes.hasData && pullRes.garage && Array.isArray(pullRes.garage.cars));
+          const cloudTs = Number(pullRes.updatedAt || 0);
+          const localTs = Number(localGarage.updatedAt || 0);
+
+          // Případ A: Tabulka v cloudu je zatím prázdná -> nahrajeme lokální garáž
+          if (!cloudHasData) {
+            const pushStamp = localTs > 0 ? localTs : Date.now();
+            const pushRes = await callAppsScriptApi(cfg.scriptUrl, {
+              action: 'push',
+              key: cfg.secretKey,
+              force: true,
+              updatedAt: pushStamp,
+              garage: { ...localGarage, updatedAt: pushStamp }
+            });
+            if (!pushRes.ok) throw new Error(pushRes.error || 'PUSH_FAILED');
+            const finalTs = Number(pushRes.updatedAt) || pushStamp;
+            setGarage(prev => ({ ...prev, updatedAt: finalTs }));
+            setCloudConfig(prev => ({
+              ...prev,
+              lastSyncedAt: finalTs,
+              lastSyncCheck: formatDateTimeCZ(Date.now()),
+              pendingPush: false
+            }));
+            setSyncState('idle');
+            setSyncErrorText('');
+            if (manual) showToast('☁️ Garáž byla uložena do Google Tabulky');
+            return;
+          }
+
+          // Případ B: V telefonu čekají neodeslané lokální změny
+          if (cfg.pendingPush) {
+            // Pokud mezitím jiný telefon upravil tabulku (cloudTs > cfg.lastSyncedAt), zeptáme se uživatele
+            if (cfg.lastSyncedAt > 0 && cloudTs > cfg.lastSyncedAt && cloudTs !== localTs) {
+              setSyncState('idle');
+              setCloudConflictModal({
+                title: 'Rozdílná data v telefonu a tabulce',
+                subtitle: 'Mezitím, co byl tento telefon offline, byla Google Tabulka upravena z jiného zařízení. Vyberte, která data chcete zachovat:',
+                cloudGarage: pullRes.garage,
+                cloudUpdatedAt: cloudTs,
+                scriptUrl: cfg.scriptUrl,
+                secretKey: cfg.secretKey
+              });
+              return;
+            }
+
+            const pushStamp = Math.max(localTs, cloudTs + 1, Date.now());
+            const pushRes = await callAppsScriptApi(cfg.scriptUrl, {
+              action: 'push',
+              key: cfg.secretKey,
+              baseUpdatedAt: cloudTs,
+              updatedAt: pushStamp,
+              garage: { ...localGarage, updatedAt: pushStamp }
+            });
+
+            if (!pushRes.ok && pushRes.error === 'CONFLICT' && pushRes.garage) {
+              setSyncState('idle');
+              setCloudConflictModal({
+                title: 'Rozdílná data v telefonu a tabulce',
+                subtitle: 'Google Tabulka obsahuje novější záznam z jiného zařízení. Vyberte, která data chcete použít:',
+                cloudGarage: pushRes.garage,
+                cloudUpdatedAt: Number(pushRes.cloudUpdatedAt || Date.now()),
+                scriptUrl: cfg.scriptUrl,
+                secretKey: cfg.secretKey
+              });
+              return;
+            }
+            if (!pushRes.ok) throw new Error(pushRes.error || 'PUSH_FAILED');
+
+            const finalTs = Number(pushRes.updatedAt) || pushStamp;
+            setGarage(prev => ({ ...prev, updatedAt: finalTs }));
+            setCloudConfig(prev => ({
+              ...prev,
+              lastSyncedAt: finalTs,
+              lastSyncCheck: formatDateTimeCZ(Date.now()),
+              pendingPush: false
+            }));
+            setSyncState('idle');
+            setSyncErrorText('');
+            if (manual) showToast('☁️ Změny uloženy do Google Tabulky');
+            return;
+          }
+
+          // Případ C: Žádné neodeslané změny v telefonu -> zkontrolujeme, zda nemá tabulka novější verzi
+          if (cloudTs > localTs) {
+            applyCloudGarageToLocal(pullRes.garage, cloudTs, cfg.scriptUrl, cfg.secretKey);
+            showToast('☁️ Načtena novější data z Google Tabulky');
+            return;
+          }
+
+          if (localTs > cloudTs) {
+            const pushRes = await callAppsScriptApi(cfg.scriptUrl, {
+              action: 'push',
+              key: cfg.secretKey,
+              baseUpdatedAt: cloudTs,
+              updatedAt: localTs,
+              garage: localGarage
+            });
+            if (pushRes.ok) {
+              setCloudConfig(prev => ({
+                ...prev,
+                lastSyncedAt: Number(pushRes.updatedAt) || localTs,
+                lastSyncCheck: formatDateTimeCZ(Date.now()),
+                pendingPush: false
+              }));
+            }
+          } else {
+            setCloudConfig(prev => ({
+              ...prev,
+              lastSyncedAt: cloudTs,
+              lastSyncCheck: formatDateTimeCZ(Date.now()),
+              pendingPush: false
+            }));
+          }
+
+          setSyncState('idle');
+          setSyncErrorText('');
+          if (manual) showToast('☁️ Vše je aktuální');
+        } catch (err) {
+          setSyncState('error');
+          const msg = err && err.message === 'NOT_JSON_RESPONSE'
+            ? 'Skript nevrátil platnou odpověď. Ověřte, že u nasazení je "Kdo má přístup: Kdokoli".'
+            : 'Nepodařilo se spojit s Google Tabulkou (zkontrolujte internet nebo URL skriptu).';
+          setSyncErrorText(msg);
+          if (manual) showToast('⚠️ Synchronizace se nezdařila – zkontrolujte Nastavení');
+        } finally {
+          syncInFlightRef.current = false;
+        }
+      }, [applyCloudGarageToLocal, showToast]);
+
+      // Automatické odeslání změn po úpravě dat (s krátkým zpožděním 1.2 s)
+      useEffect(() => {
+        if (!cloudConfig.enabled || !cloudConfig.pendingPush) return;
+        const timer = setTimeout(() => {
+          syncWithCloud({ manual: false });
+        }, 1200);
+        return () => clearTimeout(timer);
+      }, [garage.updatedAt, cloudConfig.enabled, cloudConfig.pendingPush, syncWithCloud]);
+
+      // Automatická kontrola při spuštění aplikace, návratu z pozadí (iOS PWA) a obnově internetu
+      useEffect(() => {
+        const onOnline = () => {
+          setIsOnline(true);
+          if (cloudRef.current.enabled) syncWithCloud({ manual: false });
+        };
+        const onOffline = () => setIsOnline(false);
+        const onVisibility = () => {
+          if (document.visibilityState === 'visible' && cloudRef.current.enabled) {
+            syncWithCloud({ manual: false });
+          }
+        };
+
+        window.addEventListener('online', onOnline);
+        window.addEventListener('offline', onOffline);
+        document.addEventListener('visibilitychange', onVisibility);
+
+        if (cloudRef.current.enabled) {
+          syncWithCloud({ manual: false });
+        }
+
+        return () => {
+          window.removeEventListener('online', onOnline);
+          window.removeEventListener('offline', onOffline);
+          document.removeEventListener('visibilitychange', onVisibility);
+        };
+      }, [syncWithCloud]);
+
+      // První propojení s Google Tabulkou v Nastavení
+      const handleConnectCloud = async () => {
+        const cleanUrl = cloudUrlDraft.trim();
+        const cleanKey = cloudKeyDraft.trim();
+
+        if (!cleanUrl) {
+          showToast('Vložte URL adresu webové aplikace (.../exec)');
+          return;
+        }
+        if (!cleanUrl.startsWith('https://script.google.com/macros/s/') || !cleanUrl.endsWith('/exec')) {
+          showToast('⚠️ Adresa musí začínat https://script.google.com/macros/s/ a končit na /exec');
+          return;
+        }
+        if (cleanKey.length < 4) {
+          showToast('Zadejte bezpečnostní klíč (alespoň 4 znaky)');
+          return;
+        }
+
+        setSyncState('syncing');
+        showToast('☁️ Ověřuji spojení s Google Tabulkou...');
+
+        try {
+          const pullRes = await callAppsScriptApi(cleanUrl, {
+            action: 'pull',
+            key: cleanKey
+          });
+
+          if (!pullRes.ok) {
+            setSyncState('error');
+            if (pullRes.error === 'INVALID_KEY') {
+              setSyncErrorText('Nesprávný bezpečnostní klíč. Ujistěte se, že je stejný jako SECRET_KEY ve skriptu.');
+              showToast('❌ Nesprávný bezpečnostní klíč');
+            } else {
+              setSyncErrorText(`Chyba skriptu: ${pullRes.error || 'Neznámá chyba'}`);
+              showToast('❌ Chyba při ověření skriptu');
+            }
+            return;
+          }
+
+          // Pokud už v Google Tabulce existují data, vždy dáme uživateli na výběr (ochrana proti přepsání z 2. telefonu)
+          if (pullRes.hasData && pullRes.garage && Array.isArray(pullRes.garage.cars) && pullRes.garage.cars.length > 0) {
+            setSyncState('idle');
+            setSyncErrorText('');
+            setCloudConflictModal({
+              title: 'V Google Tabulce už je uložená garáž',
+              subtitle: 'Vyberte, zda chcete načíst data z tabulky do tohoto telefonu (doporučeno při připojování dalšího telefonu), nebo tabulku přepsat:',
+              cloudGarage: pullRes.garage,
+              cloudUpdatedAt: Number(pullRes.updatedAt || Date.now()),
+              scriptUrl: cleanUrl,
+              secretKey: cleanKey
+            });
+            return;
+          }
+
+          // Tabulka je nová a prázdná -> nahrajeme aktuální garáž z telefonu
+          const localGarage = garageRef.current;
+          const pushStamp = Number(localGarage.updatedAt) > 0 ? Number(localGarage.updatedAt) : Date.now();
+          const pushRes = await callAppsScriptApi(cleanUrl, {
+            action: 'push',
+            key: cleanKey,
+            force: true,
+            updatedAt: pushStamp,
+            garage: { ...localGarage, updatedAt: pushStamp }
+          });
+
+          if (!pushRes.ok) {
+            throw new Error(pushRes.error || 'PUSH_FAILED');
+          }
+
+          const finalTs = Number(pushRes.updatedAt) || pushStamp;
+          setGarage(prev => ({ ...prev, updatedAt: finalTs }));
+          setCloudConfig({
+            enabled: true,
+            scriptUrl: cleanUrl,
+            secretKey: cleanKey,
+            lastSyncedAt: finalTs,
+            lastSyncCheck: formatDateTimeCZ(Date.now()),
+            pendingPush: false
+          });
+          setSyncState('idle');
+          setSyncErrorText('');
+          setShowCloudGuide(false);
+          showToast('✅ Propojeno! Garáž byla uložena do Google Tabulky');
+        } catch (err) {
+          setSyncState('error');
+          const msg = err && err.message === 'NOT_JSON_RESPONSE'
+            ? 'Skript vrátil přihlašovací stránku místo dat. Při nasazení v Apps Scriptu nastavte "Kdo má přístup: Kdokoli".'
+            : 'Nelze se spojit se skriptem. Zkontrolujte internet a zkopírovanou adresu (.../exec).';
+          setSyncErrorText(msg);
+          showToast('❌ Nepodařilo se připojit ke Google Tabulce');
+        }
+      };
+
+      const requestDisconnectCloud = () => {
+        setConfirmDialog({
+          title: 'Odpojit Google Tabulku?',
+          text: 'Synchronizace na tomto telefonu se vypne. Všechna vozidla i záznamy zůstanou bezpečně uložené jak v telefonu, tak na vašem Google Disku.',
+          confirmText: 'Odpojit',
+          isDanger: true,
+          onConfirm: () => {
+            setCloudConfig({
+              enabled: false,
+              scriptUrl: '',
+              secretKey: '',
+              lastSyncedAt: 0,
+              lastSyncCheck: '',
+              pendingPush: false
+            });
+            setCloudUrlDraft('');
+            setCloudKeyDraft('');
+            setSyncState('idle');
+            setSyncErrorText('');
+            setConfirmDialog(null);
+            showToast('Cloudová synchronizace byla odpojena');
+          }
+        });
+      };
 
       const activeCar = useMemo(() => {
         return garage.cars.find(c => c.id === garage.activeCarId) || garage.cars[0];
@@ -722,15 +1403,17 @@
       const vehicleCfg = useMemo(() => getVehicleConfig(activeCar.type), [activeCar.type]);
 
       const updateActiveCar = useCallback((updater) => {
-        setGarage(prev => ({
+        mutateGarageData(prev => ({
           ...prev,
           cars: prev.cars.map(c => (c.id === prev.activeCarId ? updater(c) : c))
         }));
-      }, []);
+      }, [mutateGarageData]);
 
       const openSettings = () => {
         setOilKmLimitDraft(String(activeCar.oil.intervalKm || vehicleCfg.defaultOilInterval || 15000));
         setOilMonthsLimitDraft(String(activeCar.oil.intervalMonths || vehicleCfg.defaultOilMonths || 12));
+        setCloudUrlDraft(cloudConfig.scriptUrl || '');
+        setCloudKeyDraft(cloudConfig.secretKey || '');
         setSettingsModal(true);
       };
 
@@ -741,10 +1424,12 @@
         const monthsLimit = parseCleanInt(oilMonthsLimitDraft) || 12;
         setOilKmLimitDraft(String(kmLimit));
         setOilMonthsLimitDraft(String(monthsLimit));
-        updateActiveCar(c => ({
-          ...c,
-          oil: { ...c.oil, intervalKm: kmLimit, intervalMonths: monthsLimit }
-        }));
+        if (kmLimit !== activeCar.oil.intervalKm || monthsLimit !== activeCar.oil.intervalMonths) {
+          updateActiveCar(c => ({
+            ...c,
+            oil: { ...c.oil, intervalKm: kmLimit, intervalMonths: monthsLimit }
+          }));
+        }
       };
 
       const today = todayISO();
@@ -1004,7 +1689,7 @@
       const handleExportJSON = async (forceDirectDownload = false) => {
         const payload = {
           app: 'AutoAsistent',
-          version: 3,
+          version: 4,
           exportedAt: new Date().toISOString(),
           ...garage
         };
@@ -1045,7 +1730,7 @@
                 confirmText: 'Obnovit zálohu',
                 isDanger: true,
                 onConfirm: () => {
-                  setGarage({ cars, activeCarId: activeId });
+                  mutateGarageData(() => ({ cars, activeCarId: activeId }));
                   setConfirmDialog(null);
                   setSettingsModal(false);
                   showToast('✅ Garáž byla obnovena ze zálohy');
@@ -1062,6 +1747,7 @@
         reader.readAsText(file);
       };
 
+      // 1. Tachometr / Motohodiny
       const [kmInput, setKmInput] = useState('');
       const [kmDateInput, setKmDateInput] = useState(today);
       const openKmModal = () => {
@@ -1083,6 +1769,7 @@
         showToast(`✓ ${vehicleCfg.counterTitle} aktualizován`);
       };
 
+      // 2. Výměna oleje
       const [oilModalMode, setOilModalMode] = useState('new');
       const [oilKmInput, setOilKmInput] = useState('');
       const [oilDateInput, setOilDateInput] = useState(today);
@@ -1180,6 +1867,7 @@
         showToast('🛢️ Výměna oleje uložena');
       };
 
+      // 3. Garáž
       const [newCarName, setNewCarName] = useState('');
       const [newCarType, setNewCarType] = useState('car');
       const [editingCarId, setEditingCarId] = useState(null);
@@ -1193,7 +1881,8 @@
         }
         const created = createDefaultCar(newCarName.trim(), newCarType);
         const cfg = getVehicleConfig(newCarType);
-        setGarage(prev => ({
+        mutateGarageData(prev => ({
+          ...prev,
           cars: [...prev.cars, created],
           activeCarId: created.id
         }));
@@ -1206,7 +1895,7 @@
 
       const handleSaveCarRename = (carId) => {
         if (!editingCarName.trim()) return;
-        setGarage(prev => ({
+        mutateGarageData(prev => ({
           ...prev,
           cars: prev.cars.map(c => (c.id === carId ? { ...c, name: editingCarName.trim(), type: editingCarType } : c))
         }));
@@ -1222,14 +1911,14 @@
           confirmText: 'Smazat',
           isDanger: true,
           onConfirm: () => {
-            setGarage(prev => {
+            mutateGarageData(prev => {
               const remaining = prev.cars.filter(c => c.id !== car.id);
               if (remaining.length === 0) {
                 const fresh = createDefaultCar('Moje auto', 'car');
-                return { cars: [fresh], activeCarId: fresh.id };
+                return { ...prev, cars: [fresh], activeCarId: fresh.id };
               }
               const nextActive = prev.activeCarId === car.id ? remaining[0].id : prev.activeCarId;
-              return { cars: remaining, activeCarId: nextActive };
+              return { ...prev, cars: remaining, activeCarId: nextActive };
             });
             setConfirmDialog(null);
             showToast('Položka byla odstraněna z garáže');
@@ -1237,6 +1926,7 @@
         });
       };
 
+      // 4. Technický tahák
       const [specsForm, setSpecsForm] = useState(activeCar.specs);
       const openSpecsModal = () => {
         setSpecsForm({ ...activeCar.specs });
@@ -1248,6 +1938,7 @@
         showToast('✓ Technický tahák uložen');
       };
 
+      // 5. Spotřební díly a kódy
       const [partForm, setPartForm] = useState({ category: '', code: '', note: '' });
       const openAddPart = () => {
         setPartForm({ category: '', code: '', note: '' });
@@ -1292,6 +1983,7 @@
         });
       };
 
+      // 6. Pneumatiky a Schválená kola z TP
       const [tireForm, setTireForm] = useState({ brand: '', size: '', dot: '', note: '' });
       const openTireModal = (slotKey) => {
         setTireForm({ ...(activeCar.tires[slotKey] || { brand: '', size: '', dot: '', note: '' }) });
@@ -1371,6 +2063,7 @@
         });
       };
 
+      // 7. Administrativa & Termíny
       const [deadlineForm, setDeadlineForm] = useState({ title: '', date: '', note: '' });
       const openAddDeadline = () => {
         setDeadlineForm({ title: '', date: '', note: '' });
@@ -1415,6 +2108,7 @@
         });
       };
 
+      // 8. Dlouhodobé komponenty
       const [batteryForm, setBatteryForm] = useState(activeCar.components.battery);
       const [timingForm, setTimingForm] = useState(activeCar.components.timing);
 
@@ -1448,6 +2142,7 @@
         showToast('✓ Uloženo');
       };
 
+      // 9. Plán & Archiv oprav
       const [planForm, setPlanForm] = useState({ title: '', targetKm: '', estimatedCost: '', note: '' });
       const openAddPlan = () => {
         setPlanForm({ title: '', targetKm: '', estimatedCost: '', note: '' });
@@ -1634,17 +2329,26 @@
         return null;
       };
 
+      // Stav barevné tečky na ikonce mráčku v horní liště
+      const cloudBadgeMode = useMemo(() => {
+        if (!cloudConfig.enabled) return 'hidden';
+        if (syncState === 'syncing') return 'syncing';
+        if (syncState === 'error') return 'error';
+        if (!isOnline || cloudConfig.pendingPush) return 'pending';
+        return 'ok';
+      }, [cloudConfig.enabled, cloudConfig.pendingPush, syncState, isOnline]);
+
       return (
         <div className="min-h-screen flex flex-col bg-black text-white select-none">
           {toast && (
-            <div className="fixed top-20 left-4 right-4 z-[70] max-w-md mx-auto bg-[#2C2C2E] border border-zinc-700 text-white font-semibold py-3 px-4 rounded-2xl shadow-2xl text-center text-sm pointer-events-none wrap-anywhere">
+            <div className="fixed top-20 left-4 right-4 z-[80] max-w-md mx-auto bg-[#2C2C2E] border border-zinc-700 text-white font-semibold py-3 px-4 rounded-2xl shadow-2xl text-center text-sm pointer-events-none wrap-anywhere">
               {toast}
             </div>
           )}
 
           {/* HORNÍ LIŠTA */}
           <header className="sticky-header border-b border-zinc-900 px-4">
-            <div className="max-w-md mx-auto flex items-center justify-between gap-3">
+            <div className="max-w-md mx-auto flex items-center justify-between gap-2.5">
               <button
                 type="button"
                 onClick={() => setGarageModal(true)}
@@ -1660,14 +2364,46 @@
                 <span className="text-zinc-400 text-xs ml-1 shrink-0">▾</span>
               </button>
 
-              <button
-                type="button"
-                onClick={openSettings}
-                aria-label="Nastavení a záloha"
-                className="bg-[#1C1C1E] border border-zinc-800 active:bg-[#2C2C2E] text-zinc-200 w-11 h-11 rounded-2xl flex items-center justify-center text-lg shrink-0"
-              >
-                ⚙️
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {/* IKONKA MRÁČKU (zobrazuje se pouze pokud má uživatel zapnutou synchronizaci s Google Tabulkou) */}
+                {cloudConfig.enabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (syncState === 'error') {
+                        openSettings();
+                      } else {
+                        syncWithCloud({ manual: true });
+                      }
+                    }}
+                    aria-label="Synchronizace s Google Tabulkou"
+                    title="Klepnutím synchronizovat s Google Tabulkou"
+                    className="relative bg-[#1C1C1E] border border-zinc-800 active:bg-[#2C2C2E] text-zinc-100 w-11 h-11 rounded-2xl flex items-center justify-center text-base"
+                  >
+                    <span className={cloudBadgeMode === 'syncing' ? 'animate-pulse' : ''}>☁️</span>
+                    <span
+                      className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full border border-[#1C1C1E] ${
+                        cloudBadgeMode === 'syncing'
+                          ? 'bg-[#0A84FF] animate-pulse'
+                          : cloudBadgeMode === 'error'
+                          ? 'bg-[#FF453A] shadow-[0_0_6px_#FF453A]'
+                          : cloudBadgeMode === 'pending'
+                          ? 'bg-[#FF9F0A] shadow-[0_0_6px_#FF9F0A]'
+                          : 'bg-[#30D158] shadow-[0_0_6px_#30D158]'
+                      }`}
+                    />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={openSettings}
+                  aria-label="Nastavení a záloha"
+                  className="bg-[#1C1C1E] border border-zinc-800 active:bg-[#2C2C2E] text-zinc-200 w-11 h-11 rounded-2xl flex items-center justify-center text-lg"
+                >
+                  ⚙️
+                </button>
+              </div>
             </div>
           </header>
 
@@ -2836,10 +3572,10 @@
             </div>
           )}
 
-          {/* MODÁL: NASTAVENÍ & ZÁLOHA */}
+          {/* MODÁL: NASTAVENÍ, CLOUD & ZÁLOHA */}
           {settingsModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">Nastavení & Záloha</h3>
                   <button
@@ -2927,15 +3663,240 @@
                   </div>
                 )}
 
+                {/* =================================================
+                    CLOUD A SDÍLENÍ (VLASTNÍ GOOGLE TABULKA)
+                   ================================================= */}
+                <div className="pt-3 border-t border-zinc-800 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold uppercase text-zinc-400">
+                      ☁️ Cloud a sdílení (Google Tabulka)
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                        !cloudConfig.enabled
+                          ? 'bg-zinc-800 text-zinc-400'
+                          : syncState === 'error'
+                          ? 'bg-[#FF453A]/20 text-[#FF453A]'
+                          : cloudConfig.pendingPush || !isOnline
+                          ? 'bg-[#FF9F0A]/20 text-[#FF9F0A]'
+                          : 'bg-[#30D158]/15 text-[#30D158]'
+                      }`}
+                    >
+                      {!cloudConfig.enabled
+                        ? 'Vypnuto (jen v telefonu)'
+                        : syncState === 'syncing'
+                        ? 'Synchronizuji...'
+                        : syncState === 'error'
+                        ? 'Chyba spojení'
+                        : cloudConfig.pendingPush || !isOnline
+                        ? 'Čeká na internet'
+                        : 'Aktivní'}
+                    </span>
+                  </div>
+
+                  {cloudConfig.enabled ? (
+                    <div className="bg-[#2C2C2E] p-3.5 rounded-2xl space-y-3">
+                      <div className="text-xs text-zinc-300 space-y-1">
+                        <div className="wrap-anywhere">
+                          <span className="text-zinc-400">Poslední kontrola: </span>
+                          <span className="font-semibold text-white">{cloudConfig.lastSyncCheck || 'Právě propojeno'}</span>
+                        </div>
+                        {cloudConfig.pendingPush && (
+                          <div className="text-[#FF9F0A] font-medium">
+                            ⏳ V telefonu jsou neodeslané změny (odešlou se automaticky po připojení).
+                          </div>
+                        )}
+                        {syncErrorText && (
+                          <div className="text-[#FF453A] wrap-anywhere font-medium pt-0.5">
+                            ⚠️ {syncErrorText}
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => syncWithCloud({ manual: true })}
+                        disabled={syncState === 'syncing'}
+                        className="w-full py-3 rounded-xl bg-[#0A84FF] active:opacity-85 disabled:opacity-50 text-white font-bold text-xs min-h-[42px]"
+                      >
+                        🔄 Synchronizovat nyní
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const shareMsg = `AutoAsistent Cloud\nURL: ${cloudConfig.scriptUrl}\nKLÍČ: ${cloudConfig.secretKey}`;
+                          const ok = await copyTextToClipboard(shareMsg);
+                          showToast(ok ? '📋 Údaje zkopírovány – vložte je na 2. telefonu do pole URL' : 'Nelze zkopírovat');
+                        }}
+                        className="w-full py-2.5 rounded-xl bg-black/50 active:bg-black text-[#0A84FF] font-bold text-xs min-h-[40px]"
+                      >
+                        📱 Zkopírovat údaje pro druhý telefon
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={requestDisconnectCloud}
+                        className="w-full py-2.5 rounded-xl bg-[#FF453A]/15 active:bg-[#FF453A]/25 text-[#FF453A] font-bold text-xs min-h-[40px]"
+                      >
+                        Odpojit Google Tabulku na tomto telefonu
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="bg-[#2C2C2E] p-3.5 rounded-2xl space-y-3">
+                      <p className="text-xs text-zinc-300 leading-relaxed">
+                        Každý uživatel si může zdarma propojit vlastní soukromou Google Tabulku na svém Google Disku a sdílet garáž mezi více telefony.
+                      </p>
+
+                      {/* ROZKLIKÁVACÍ NÁVOD KROK ZA KROKEM + KOPÍROVÁNÍ HOTOVÉHO SKRIPTU */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!showCloudGuide && !cloudKeyDraft.trim()) {
+                            setCloudKeyDraft(generateRandomCloudKey());
+                          }
+                          setShowCloudGuide(prev => !prev);
+                        }}
+                        className="w-full py-2.5 px-3 rounded-xl bg-black/50 active:bg-black text-[#0A84FF] font-bold text-xs flex items-center justify-between min-h-[40px]"
+                      >
+                        <span>📖 Jak nastavit vlastní tabulku (Návod)</span>
+                        <span>{showCloudGuide ? '▴' : '▾'}</span>
+                      </button>
+
+                      {showCloudGuide && (
+                        <div className="bg-black/60 border border-zinc-800 rounded-2xl p-3.5 space-y-3 text-xs text-zinc-300 leading-relaxed">
+                          <div className="font-bold text-white">Postup na počítači (cca 5 minut):</div>
+
+                          <div className="space-y-1.5">
+                            <span className="text-zinc-400 block">1. Zvolte si nebo vygenerujte svůj tajný klíč (automaticky se vloží přímo do kopírovaného skriptu):</span>
+                            <div className="flex gap-1.5">
+                              <input
+                                type="text"
+                                value={cloudKeyDraft}
+                                onChange={e => setCloudKeyDraft(e.target.value)}
+                                placeholder="Váš tajný klíč"
+                                className="flex-1 min-w-0 bg-[#1C1C1E] border border-zinc-700 rounded-xl px-2.5 py-2 font-mono text-xs text-white outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setCloudKeyDraft(generateRandomCloudKey())}
+                                className="bg-[#2C2C2E] active:bg-zinc-700 text-white font-bold px-2.5 py-2 rounded-xl text-xs shrink-0"
+                                title="Vygenerovat nový klíč"
+                              >
+                                🎲 Nový
+                              </button>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              let keyToUse = cloudKeyDraft.trim();
+                              if (keyToUse.length < 4) {
+                                keyToUse = generateRandomCloudKey();
+                                setCloudKeyDraft(keyToUse);
+                              }
+                              const scriptText = buildGoogleAppsScriptCode(keyToUse);
+                              const ok = await copyTextToClipboard(scriptText);
+                              showToast(ok ? '📋 Hotový skript s vaším klíčem byl zkopírován' : 'Nelze zkopírovat skript');
+                            }}
+                            className="w-full py-2.5 px-3 rounded-xl bg-[#30D158] active:opacity-85 text-black font-extrabold text-xs min-h-[40px]"
+                          >
+                            📋 Zkopírovat hotový skript (vč. klíče)
+                          </button>
+
+                          <ol className="list-decimal pl-4 space-y-1.5 text-zinc-300">
+                            <li>Na svém Google Disku vytvořte novou prázdnou <strong>Google Tabulku</strong>.</li>
+                            <li>V horním menu tabulky otevřete <strong>Rozšíření → Apps Script</strong>.</li>
+                            <li>Smažte původní prázdný text, vložte zkopírovaný skript a klikněte nahoře na <strong>💾 Uložit</strong>.</li>
+                            <li>Vpravo nahoře klikněte na <strong>Nasadit → Nové nasazení</strong>.</li>
+                            <li>U <em>Vybrat typ</em> (ozubené kolečko) zvolte <strong>Webová aplikace</strong>.</li>
+                            <li>
+                              Nastavte <em>Spustit jako:</em> <strong>Já</strong> a <em>Kdo má přístup:</em> <strong>Kdokoli</strong>
+                              {' '}<span className="text-zinc-400">(samotná tabulka na Disku zůstává soukromá, data chrání váš klíč)</span>.
+                            </li>
+                            <li>
+                              Klikněte na <strong>Nasadit → Autorizovat přístup</strong>, vyberte svůj Gmail a v okně <em>„Aplikace nebyla ověřena“</em> klikněte na <strong>Rozšířené → Přejít na projekt → Povolit</strong>.
+                            </li>
+                            <li>Zkopírujte výslednou <strong>URL adresu webové aplikace</strong> (končí na <span className="font-mono text-white">/exec</span>) a vložte ji níže.</li>
+                          </ol>
+                        </div>
+                      )}
+
+                      <div className="space-y-2.5 pt-1">
+                        <div>
+                          <label className="text-[11px] text-zinc-400 block mb-1">
+                            URL webové aplikace (.../exec) — nebo sem vložte celé údaje z 1. telefonu
+                          </label>
+                          <input
+                            type="url"
+                            value={cloudUrlDraft}
+                            onChange={e => {
+                              const val = e.target.value;
+                              const paired = parsePairingInput(val);
+                              if (paired) {
+                                setCloudUrlDraft(paired.url);
+                                setCloudKeyDraft(paired.key);
+                                showToast('✓ URL i bezpečnostní klíč byly automaticky vyplněny');
+                              } else {
+                                setCloudUrlDraft(val);
+                              }
+                            }}
+                            placeholder="https://script.google.com/macros/s/.../exec"
+                            className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-xs text-white outline-none focus:border-[#0A84FF]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[11px] text-zinc-400 block mb-1">Bezpečnostní klíč</label>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={cloudKeyDraft}
+                              onChange={e => setCloudKeyDraft(e.target.value)}
+                              placeholder="Stejný klíč jako ve skriptu"
+                              className="flex-1 min-w-0 bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-xs text-white outline-none focus:border-[#0A84FF]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setCloudKeyDraft(generateRandomCloudKey())}
+                              className="bg-black border border-zinc-700 active:bg-zinc-800 text-zinc-300 font-bold px-3 py-2 rounded-xl text-xs shrink-0"
+                              title="Vygenerovat náhodný klíč"
+                            >
+                              🎲
+                            </button>
+                          </div>
+                        </div>
+
+                        {syncErrorText && (
+                          <p className="text-xs text-[#FF453A] wrap-anywhere leading-relaxed">
+                            ⚠️ {syncErrorText}
+                          </p>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={handleConnectCloud}
+                          disabled={syncState === 'syncing'}
+                          className="w-full py-3.5 rounded-2xl bg-[#0A84FF] active:opacity-85 disabled:opacity-50 text-white font-bold text-sm min-h-[46px]"
+                        >
+                          {syncState === 'syncing' ? 'Ověřuji spojení...' : '☁️ Propojit s Google Tabulkou'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* SOUBOROVÁ ZÁLOHA (.JSON) */}
                 <div className="pt-3 border-t border-zinc-800 space-y-2.5">
-                  <span className="text-xs font-bold uppercase text-zinc-400 block">Záloha celé garáže (iCloud Drive / Soubory)</span>
+                  <span className="text-xs font-bold uppercase text-zinc-400 block">Souborová záloha (iCloud Drive / Soubory)</span>
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    Data všech vozidel jsou uložena offline přímo ve vašem iPhonu. Doporučujeme občas uložit JSON zálohu do Souborů.
+                    Kdykoli si můžete uložit i offline zálohu celé garáže do souboru <span className="font-mono">.json</span> ve svém iPhonu.
                   </p>
                   <button
                     type="button"
                     onClick={() => handleExportJSON(false)}
-                    className="w-full py-3.5 rounded-2xl bg-[#0A84FF] text-white font-bold text-sm active:opacity-85 min-h-[46px]"
+                    className="w-full py-3.5 rounded-2xl bg-[#2C2C2E] border border-zinc-700 text-white font-bold text-sm active:bg-zinc-700 min-h-[46px]"
                   >
                     Uložit / Sdílet zálohu (.json)
                   </button>
@@ -2953,6 +3914,98 @@
                     onChange={handleImportJSON}
                     className="hidden"
                   />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* MODÁL: VÝBĚR DAT PŘI PRVNÍM PROPOJENÍ NEBO KONFLIKTU S GOOGLE TABULKOU */}
+          {cloudConflictModal && (
+            <div className="fixed inset-0 z-[65] bg-black/85 flex items-center justify-center p-4">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4">
+                <h3 className="font-bold text-base wrap-anywhere">{cloudConflictModal.title}</h3>
+                <p className="text-xs text-zinc-400 leading-relaxed wrap-anywhere">
+                  {cloudConflictModal.subtitle}
+                </p>
+
+                <div className="space-y-2 text-xs">
+                  <div className="bg-[#2C2C2E] p-3 rounded-2xl space-y-0.5">
+                    <span className="text-[#0A84FF] font-bold block">☁️ V Google Tabulce:</span>
+                    <span className="text-white font-semibold block wrap-anywhere">
+                      {(cloudConflictModal.cloudGarage?.cars || []).map(c => c.name).join(', ') || 'Prázdná garáž'}
+                    </span>
+                    <span className="text-zinc-400 block">
+                      Upraveno: {formatDateTimeCZ(cloudConflictModal.cloudUpdatedAt)}
+                    </span>
+                  </div>
+
+                  <div className="bg-[#2C2C2E]/70 p-3 rounded-2xl space-y-0.5">
+                    <span className="text-zinc-300 font-bold block">📱 V tomto telefonu:</span>
+                    <span className="text-white font-semibold block wrap-anywhere">
+                      {garage.cars.map(c => c.name).join(', ')}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applyCloudGarageToLocal(
+                        cloudConflictModal.cloudGarage,
+                        cloudConflictModal.cloudUpdatedAt,
+                        cloudConflictModal.scriptUrl,
+                        cloudConflictModal.secretKey
+                      );
+                      setCloudConflictModal(null);
+                      setShowCloudGuide(false);
+                      showToast('✅ Načtena garáž z Google Tabulky');
+                    }}
+                    className="w-full py-3.5 px-4 rounded-2xl bg-[#0A84FF] active:opacity-85 text-white font-bold text-xs min-h-[46px]"
+                  >
+                    ⬇️ Načíst z Google Tabulky do telefonu
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetUrl = cloudConflictModal.scriptUrl;
+                      const targetKey = cloudConflictModal.secretKey;
+                      setCloudConflictModal(null);
+                      setConfirmDialog({
+                        title: 'Přepsat Google Tabulku?',
+                        text: 'Data v Google Tabulce budou nahrazena aktuálními daty z tohoto telefonu.',
+                        confirmText: 'Přepsat tabulku',
+                        isDanger: true,
+                        onConfirm: async () => {
+                          setConfirmDialog(null);
+                          const nextCfg = {
+                            enabled: true,
+                            scriptUrl: targetUrl,
+                            secretKey: targetKey,
+                            lastSyncedAt: 0,
+                            lastSyncCheck: '',
+                            pendingPush: true
+                          };
+                          cloudRef.current = nextCfg;
+                          setCloudConfig(nextCfg);
+                          setShowCloudGuide(false);
+                          await syncWithCloud({ manual: true, forcePush: true });
+                        }
+                      });
+                    }}
+                    className="w-full py-3 px-4 rounded-2xl bg-[#FF9F0A]/15 border border-[#FF9F0A]/35 active:bg-[#FF9F0A]/25 text-[#FF9F0A] font-bold text-xs min-h-[44px]"
+                  >
+                    ⬆️ Přepsat tabulku daty z tohoto telefonu
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCloudConflictModal(null)}
+                    className="w-full py-2.5 rounded-2xl bg-[#2C2C2E] text-zinc-300 font-bold text-xs min-h-[40px]"
+                  >
+                    Zrušit
+                  </button>
                 </div>
               </div>
             </div>
@@ -3236,7 +4289,7 @@
                       onChange={e => setPartForm({ ...partForm, note: e.target.value })}
                       placeholder="Např. 6,7 litru / vč. těsnění"
                       className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none"
-                    />
+                    ></textarea>
                   </div>
                 </div>
                 <div className="flex gap-2 pt-2">
@@ -3350,7 +4403,7 @@
                     onChange={e => setWheelsInput(e.target.value)}
                     placeholder={'7.0J x 17 ET41 – 235/65 R17 104T\n7.0J x 18 ET41 – 235/60 R18 103H'}
                     className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-sm text-white outline-none focus:border-[#0A84FF]"
-                  />
+                  ></textarea>
                 </div>
                 <div className="flex gap-2 pt-2">
                   {activeCar.tires.approvedWheels && (
@@ -3516,7 +4569,7 @@
                   </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Poznámka</label>
-                    <textarea rows="2" value={planForm.note} onChange={e => setPlanForm({ ...planForm, note: e.target.value })} placeholder="Kód dílu, servis..." className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none" />
+                    <textarea rows="2" value={planForm.note} onChange={e => setPlanForm({ ...planForm, note: e.target.value })} placeholder="Kód dílu, servis..." className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none"></textarea>
                   </div>
                 </div>
                 <div className="flex gap-2 pt-2">
@@ -3567,7 +4620,7 @@
                   </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Poznámka</label>
-                    <textarea rows="2" value={completeForm.note} onChange={e => setCompleteForm({ ...completeForm, note: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none" />
+                    <textarea rows="2" value={completeForm.note} onChange={e => setCompleteForm({ ...completeForm, note: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none"></textarea>
                   </div>
                 </div>
                 <div className="flex gap-2 pt-2">
@@ -3609,7 +4662,7 @@
                   </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Poznámka (použité díly, servis)</label>
-                    <textarea rows="2" value={historyForm.note} onChange={e => setHistoryForm({ ...historyForm, note: e.target.value })} placeholder="Volitelná poznámka..." className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none" />
+                    <textarea rows="2" value={historyForm.note} onChange={e => setHistoryForm({ ...historyForm, note: e.target.value })} placeholder="Volitelná poznámka..." className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none"></textarea>
                   </div>
                 </div>
                 <div className="flex gap-2 pt-2">
@@ -3634,7 +4687,7 @@
 
           {/* MODÁL: POTVRZOVACÍ DIALOG PŘED KAŽDÝM SMAZÁNÍM / PŘEPSÁNÍM */}
           {confirmDialog && (
-            <div className="fixed inset-0 z-[60] bg-black/85 flex items-center justify-center p-4">
+            <div className="fixed inset-0 z-[70] bg-black/85 flex items-center justify-center p-4">
               <div className="w-full max-w-xs bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-6 text-center space-y-4">
                 <h3 className="font-bold text-lg wrap-anywhere">{confirmDialog.title}</h3>
                 <p className="text-xs text-zinc-400 leading-relaxed wrap-anywhere">{confirmDialog.text}</p>
