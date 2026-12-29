@@ -110,6 +110,10 @@
     .modal-sheet {
       padding-bottom: calc(env(safe-area-inset-bottom, 16px) + 16px);
     }
+    .wrap-anywhere {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
   </style>
 </head>
 <body class="bg-black text-white antialiased min-h-screen">
@@ -119,6 +123,131 @@
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
 
     const STORAGE_KEY = 'autoasistent_garage_v1';
+
+    const VEHICLE_TYPES = {
+      car: {
+        id: 'car',
+        icon: '🚗',
+        label: 'Auto',
+        tabLabel: 'Auto & Doklady',
+        placeholder: 'Např. Kia Sorento 2.2 CRDi',
+        hasCounter: true,
+        unit: 'km',
+        counterTitle: 'Tachometr',
+        hasOil: true,
+        defaultOilInterval: 15000,
+        defaultOilMonths: 12,
+        tireMode: 'seasonal',
+        hasApprovedWheels: true,
+        hasDeadlines: true,
+        hasBattery: true,
+        hasTiming: true,
+        timingTitle: 'Rozvody motoru',
+        timingIcon: '⚙️',
+        timingCheckboxLabel: 'Hlídání intervalu výměny (řemen / předepsaný limit)',
+        timingNoIntervalText: 'Řetěz / bez pevného intervalu výměny',
+        defaultTimingKm: 120000,
+        defaultTimingYears: 6,
+        vinLabel: 'VIN kód',
+        spzLabel: 'SPZ',
+        extraSpecKey: 'wipers',
+        extraSpecLabel: 'Rozměr stěračů',
+        extraSpecPlaceholder: 'Např. 600 + 450 mm, zadní 330 mm',
+        hasAssist: true
+      },
+      moto: {
+        id: 'moto',
+        icon: '🏍️',
+        label: 'Motorka',
+        tabLabel: 'Motorka & Doklady',
+        placeholder: 'Např. Honda CB650R',
+        hasCounter: true,
+        unit: 'km',
+        counterTitle: 'Tachometr',
+        hasOil: true,
+        defaultOilInterval: 6000,
+        defaultOilMonths: 12,
+        tireMode: 'moto',
+        hasApprovedWheels: true,
+        hasDeadlines: true,
+        hasBattery: true,
+        hasTiming: true,
+        timingTitle: 'Řetězová sada / Řemen',
+        timingIcon: '⛓️',
+        timingCheckboxLabel: 'Hlídání intervalu výměny řetězové sady / řemene',
+        timingNoIntervalText: 'Kardan / bez pevného intervalu výměny',
+        defaultTimingKm: 25000,
+        defaultTimingYears: 5,
+        vinLabel: 'VIN kód',
+        spzLabel: 'SPZ',
+        extraSpecKey: 'wipers',
+        extraSpecLabel: 'Řetěz / Sekundární převod',
+        extraSpecPlaceholder: 'Např. DID 525VX3 (118 čl.), průhyb 25–35 mm',
+        hasAssist: true
+      },
+      trailer: {
+        id: 'trailer',
+        icon: '🛻',
+        label: 'Vozík',
+        tabLabel: 'Vozík & Doklady',
+        placeholder: 'Např. Agados Handy 7',
+        hasCounter: false,
+        unit: 'km',
+        counterTitle: '',
+        hasOil: false,
+        defaultOilInterval: 0,
+        defaultOilMonths: 0,
+        tireMode: 'single',
+        hasApprovedWheels: true,
+        hasDeadlines: true,
+        hasBattery: false,
+        hasTiming: false,
+        timingTitle: '',
+        timingIcon: '',
+        timingCheckboxLabel: '',
+        timingNoIntervalText: '',
+        defaultTimingKm: 0,
+        defaultTimingYears: 0,
+        vinLabel: 'VIN / Výrobní číslo',
+        spzLabel: 'SPZ',
+        extraSpecKey: 'trailerSpec',
+        extraSpecLabel: 'Zásuvka a nosnost',
+        extraSpecPlaceholder: 'Např. 13-pin (adaptér 7-pin), celková 750 kg',
+        hasAssist: true
+      },
+      machine: {
+        id: 'machine',
+        icon: '🚜',
+        label: 'Stroj / Jiné',
+        tabLabel: 'Stroj & Díly',
+        placeholder: 'Např. Zahradní traktůrek / Sekačka',
+        hasCounter: true,
+        unit: 'Mth',
+        counterTitle: 'Motohodiny',
+        hasOil: true,
+        defaultOilInterval: 50,
+        defaultOilMonths: 12,
+        tireMode: 'none',
+        hasApprovedWheels: false,
+        hasDeadlines: false,
+        hasBattery: true,
+        hasTiming: false,
+        timingTitle: '',
+        timingIcon: '',
+        timingCheckboxLabel: '',
+        timingNoIntervalText: '',
+        defaultTimingKm: 0,
+        defaultTimingYears: 0,
+        vinLabel: 'Výrobní / Sériové číslo',
+        spzLabel: 'Model / Motor',
+        extraSpecKey: 'wipers',
+        extraSpecLabel: 'Řemen / Nůž / Palivo',
+        extraSpecPlaceholder: 'Např. Natural 95 E5 + stabilizátor, záběr 102 cm',
+        hasAssist: false
+      }
+    };
+
+    const getVehicleConfig = (type) => VEHICLE_TYPES[type] || VEHICLE_TYPES.car;
 
     const isIOSDevice = () => {
       if (typeof navigator === 'undefined') return false;
@@ -136,18 +265,17 @@
 
     const uid = (prefix = 'id') => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-    // Bezpečné čtení celých čísel (zvládne "145 200", "145.200" i "145,200" bez oříznutí na 145)
     const parseCleanInt = (val) => {
       if (val === null || val === undefined || val === '') return null;
-      const digitsOnly = String(val).replace(/[^\d]/g, '');
+      const digitsOnly = String(val).replace(/\D/g, '');
       if (digitsOnly === '') return null;
       const num = parseInt(digitsOnly, 10);
       return isNaN(num) ? null : num;
     };
 
-    const formatKm = (num) => {
-      if (num === null || num === undefined || num === '' || isNaN(Number(num))) return '— km';
-      return `${Math.round(Number(num)).toLocaleString('cs-CZ')} km`;
+    const formatCounter = (num, unit = 'km') => {
+      if (num === null || num === undefined || num === '' || isNaN(Number(num))) return `— ${unit}`;
+      return `${Math.round(Number(num)).toLocaleString('cs-CZ')} ${unit}`;
     };
 
     const formatPrice = (num) => {
@@ -162,7 +290,6 @@
       return `${parseInt(parts[2], 10)}. ${parseInt(parts[1], 10)}. ${parts[0]}`;
     };
 
-    // Výpočet rozdílu kalendářních dnů přes UTC (imunní vůči posunu zimního/letního času)
     const daysBetween = (fromISO, toISO) => {
       if (!fromISO || !toISO) return null;
       const p1 = fromISO.split('-').map(Number);
@@ -174,7 +301,6 @@
       return Math.round((utc2 - utc1) / (1000 * 60 * 60 * 24));
     };
 
-    // Přičtení měsíců bez přetečení konce měsíce (např. 31. 8. + 6 měs. -> 28. 2.)
     const addMonthsISO = (isoStr, monthsToAdd) => {
       if (!isoStr || !monthsToAdd) return '';
       const parts = isoStr.split('-').map(Number);
@@ -207,7 +333,6 @@
       return null;
     };
 
-    // Doporučení sezónního přezutí pneu podle data s předstihem (legislativa ČR: 1. 11. – 31. 3.)
     const getTireSeasonAdvice = (activeSeason, todayStr, reminderEnabled = true) => {
       if (!reminderEnabled || !todayStr) {
         return { level: 'green', badge: null, hint: '', semaforText: null };
@@ -217,7 +342,6 @@
       const apr1 = `${year}-04-01`;
 
       if (activeSeason === 'summer') {
-        // 1) Zimní období (1. 11. – 15. 3.): auto má stále letní pneu
         if (month >= 11 || month <= 2 || (month === 3 && day <= 15)) {
           return {
             level: 'red',
@@ -226,7 +350,6 @@
             semaforText: 'Pneumatiky: v zimní sezóně máte stále nastavenou letní sadu'
           };
         }
-        // 2) Druhá polovina března (16. 3. – 31. 3.): přezuto dříve na jaro -> nepenalizujeme červenou
         if (month === 3 && day >= 16) {
           return {
             level: 'green',
@@ -235,7 +358,6 @@
             semaforText: null
           };
         }
-        // 3) Podzimní předstih 21 dní před 1. 11. (11. 10. – 31. 10.)
         const daysToNov1 = daysBetween(todayStr, nov1);
         if (daysToNov1 !== null && daysToNov1 >= 1 && daysToNov1 <= 21) {
           return {
@@ -245,7 +367,6 @@
             semaforText: `Blíží se přezutí na zimní pneu (1. 11. za ${daysToNov1} dní)`
           };
         }
-        // 4) Běžné letní období (1. 4. – 10. 10.)
         return {
           level: 'green',
           badge: 'Sezóna OK',
@@ -253,8 +374,6 @@
           semaforText: null
         };
       } else {
-        // Aktivní ZIMNÍ sada ('winter')
-        // 1) Říjen – přezuto s předstihem na zimu
         if (month === 10) {
           return {
             level: 'green',
@@ -263,7 +382,6 @@
             semaforText: null
           };
         }
-        // 2) Zimní sezóna (1. 11. – 17. 3.)
         if (month >= 11 || month <= 2 || (month === 3 && day <= 17)) {
           return {
             level: 'green',
@@ -272,7 +390,6 @@
             semaforText: null
           };
         }
-        // 3) Jarní předstih 14 dní před 1. 4. (18. 3. – 31. 3.)
         const daysToApr1 = daysBetween(todayStr, apr1);
         if (daysToApr1 !== null && daysToApr1 >= 1 && daysToApr1 <= 14) {
           return {
@@ -282,7 +399,6 @@
             semaforText: `Blíží se přezutí na letní pneu (od 1. 4., za ${daysToApr1} dní)`
           };
         }
-        // 4) Duben (1. 4. – 30. 4.) – hlavní měsíc pro přezutí na letní
         if (month === 4) {
           return {
             level: 'orange',
@@ -291,7 +407,6 @@
             semaforText: 'Pneumatiky: po 1. 4. je čas přezout ze zimní sady na letní'
           };
         }
-        // 5) Květen až září (1. 5. – 30. 9.) – jízda v létě na zimních
         return {
           level: 'red',
           badge: 'Přezout na letní!',
@@ -301,67 +416,139 @@
       }
     };
 
-    const createDefaultCar = (name = 'Moje auto') => ({
-      id: uid('car'),
-      name,
-      seasonalTireReminder: true,
-      odometer: {
-        km: 0,
-        updatedAt: ''
-      },
-      oil: {
-        lastChangeKm: null,
-        lastChangeDate: '',
-        intervalKm: 15000,
-        intervalMonths: 12,
-        lastHistoryId: null
-      },
-      activeTireSeason: 'summer',
-      tires: {
-        summer: { brand: '', size: '', dot: '', note: '' },
-        winter: { brand: '', size: '', dot: '', note: '' }
-      },
-      specs: {
-        spz: '',
-        vin: '',
-        oilSpec: '',
-        tirePressure: '',
-        wipers: '',
-        assistName: '',
-        assistPhone: ''
-      },
-      parts: [
+    const getDefaultPartsForType = (type) => {
+      if (type === 'moto') {
+        return [
+          { id: uid('part'), category: 'Motorový olej', code: '', note: '' },
+          { id: uid('part'), category: 'Olejový filtr', code: '', note: '' },
+          { id: uid('part'), category: 'Vzduchový filtr', code: '', note: '' },
+          { id: uid('part'), category: 'Zapalovací svíčky', code: '', note: '' }
+        ];
+      }
+      if (type === 'trailer') {
+        return [
+          { id: uid('part'), category: 'Žárovky / Osvětlení', code: '', note: '' },
+          { id: uid('part'), category: 'Ložiska kol', code: '', note: '' },
+          { id: uid('part'), category: 'Opěrné kolečko / Kloub', code: '', note: '' }
+        ];
+      }
+      if (type === 'machine') {
+        return [
+          { id: uid('part'), category: 'Motorový olej', code: '', note: '' },
+          { id: uid('part'), category: 'Vzduchový filtr', code: '', note: '' },
+          { id: uid('part'), category: 'Zapalovací svíčka', code: '', note: '' },
+          { id: uid('part'), category: 'Žací nůž / Klínový řemen', code: '', note: '' }
+        ];
+      }
+      return [
         { id: uid('part'), category: 'Motorový olej', code: '', note: '' },
         { id: uid('part'), category: 'Olejový filtr', code: '', note: '' },
         { id: uid('part'), category: 'Vzduchový filtr', code: '', note: '' },
         { id: uid('part'), category: 'Kabinový filtr', code: '', note: '' }
-      ],
-      deadlines: [
+      ];
+    };
+
+    const getDefaultDeadlinesForType = (type) => {
+      if (type === 'moto') {
+        return [
+          { id: 'stk', title: 'STK', date: '', note: '' },
+          { id: 'pov', title: 'Povinné ručení', date: '', note: '' },
+          { id: 'hav', title: 'Havarijní pojištění', date: '', note: '' },
+          { id: 'medkit', title: 'Motolékárnička', date: '', note: '' }
+        ];
+      }
+      if (type === 'trailer') {
+        return [
+          { id: 'stk', title: 'STK přívěsu', date: '', note: '' },
+          { id: 'pov', title: 'Povinné ručení', date: '', note: '' }
+        ];
+      }
+      if (type === 'machine') {
+        return [];
+      }
+      return [
         { id: 'stk', title: 'STK a emise', date: '', note: '' },
         { id: 'vignette', title: 'Dálniční známka ČR', date: '', note: '' },
         { id: 'pov', title: 'Povinné ručení', date: '', note: '' },
         { id: 'hav', title: 'Havarijní pojištění', date: '', note: '' },
         { id: 'medkit', title: 'Autolékárnička', date: '', note: '' }
-      ],
-      components: {
-        battery: { brand: '', installedDate: '', lifeYears: 5 },
-        timing: { hasInterval: true, changedDate: '', changedKm: null, intervalKm: 120000, intervalYears: 6, note: '' }
-      },
-      plannedTasks: [],
-      serviceHistory: []
-    });
+      ];
+    };
+
+    const createDefaultCar = (name = 'Moje auto', type = 'car') => {
+      const cfg = getVehicleConfig(type);
+      return {
+        id: uid('car'),
+        type: cfg.id,
+        name,
+        seasonalTireReminder: true,
+        odometer: {
+          km: 0,
+          updatedAt: ''
+        },
+        oil: {
+          lastChangeKm: null,
+          lastChangeDate: '',
+          intervalKm: cfg.defaultOilInterval || 15000,
+          intervalMonths: cfg.defaultOilMonths || 12,
+          lastHistoryId: null
+        },
+        activeTireSeason: 'summer',
+        tires: {
+          summer: { brand: '', size: '', dot: '', note: '' },
+          winter: { brand: '', size: '', dot: '', note: '' },
+          front: { brand: '', size: '', dot: '', note: '' },
+          rear: { brand: '', size: '', dot: '', note: '' },
+          single: { brand: '', size: '', dot: '', note: '' },
+          approvedWheels: ''
+        },
+        specs: {
+          spz: '',
+          vin: '',
+          oilSpec: '',
+          tirePressure: '',
+          wipers: '',
+          trailerSpec: '',
+          assistName: '',
+          assistPhone: ''
+        },
+        parts: getDefaultPartsForType(cfg.id),
+        deadlines: getDefaultDeadlinesForType(cfg.id),
+        components: {
+          battery: { brand: '', installedDate: '', lifeYears: 5 },
+          timing: {
+            hasInterval: cfg.hasTiming,
+            changedDate: '',
+            changedKm: null,
+            intervalKm: cfg.defaultTimingKm || 120000,
+            intervalYears: cfg.defaultTimingYears || 6,
+            note: ''
+          }
+        },
+        plannedTasks: [],
+        serviceHistory: []
+      };
+    };
 
     const normalizeCar = (car) => {
-      const def = createDefaultCar(car?.name || 'Moje auto');
+      const validType = VEHICLE_TYPES[car?.type] ? car.type : 'car';
+      const def = createDefaultCar(car?.name || 'Moje auto', validType);
       return {
         ...def,
         ...car,
+        type: validType,
         seasonalTireReminder: car?.seasonalTireReminder !== false,
         odometer: { ...def.odometer, ...(car?.odometer || {}) },
         oil: { ...def.oil, ...(car?.oil || {}) },
         tires: {
           summer: { ...def.tires.summer, ...(car?.tires?.summer || {}) },
-          winter: { ...def.tires.winter, ...(car?.tires?.winter || {}) }
+          winter: { ...def.tires.winter, ...(car?.tires?.winter || {}) },
+          front: { ...def.tires.front, ...(car?.tires?.front || {}) },
+          rear: { ...def.tires.rear, ...(car?.tires?.rear || {}) },
+          single: { ...def.tires.single, ...(car?.tires?.single || {}) },
+          approvedWheels: typeof car?.tires?.approvedWheels === 'string'
+            ? car.tires.approvedWheels
+            : (typeof car?.approvedWheels === 'string' ? car.approvedWheels : '')
         },
         specs: { ...def.specs, ...(car?.specs || {}) },
         parts: Array.isArray(car?.parts) ? car.parts : def.parts,
@@ -375,7 +562,6 @@
       };
     };
 
-    // Na iOS otevře přímo systémový dialog Apple Kalendáře (bez atributu download, který soubor jen ukládá do Souborů)
     const exportToAppleCalendar = (carName, deadlineTitle, isoDate, note = '') => {
       if (!isoDate) return false;
       const cleanDate = isoDate.replace(/-/g, '');
@@ -383,9 +569,9 @@
       const nextDay = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + 1));
       const cleanEndDate = `${nextDay.getUTCFullYear()}${String(nextDay.getUTCMonth() + 1).padStart(2, '0')}${String(nextDay.getUTCDate()).padStart(2, '0')}`;
 
-      const nowStamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-      const summary = `${carName}: ${deadlineTitle}`.replace(/[,;\\]/g, ' ');
-      const desc = (note ? `${note} (AutoAsistent)` : `Termín z aplikace AutoAsistent pro ${carName}`).replace(/\n/g, '\\n');
+      const nowStamp = new Date().toISOString().split('.')[0].replaceAll('-', '').replaceAll(':', '') + 'Z';
+      const summary = `${carName}: ${deadlineTitle}`.replaceAll(',', ' ').replaceAll(';', ' ');
+      const desc = (note ? `${note} (AutoAsistent)` : `Termín z aplikace AutoAsistent pro ${carName}`).replaceAll('\n', '\\n');
 
       const icsLines = [
         'BEGIN:VCALENDAR',
@@ -430,7 +616,7 @@
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `${deadlineTitle.toLowerCase().replace(/[^a-z0-9]+/gi, '_')}.ics`);
+      link.setAttribute('download', `termin_${cleanDate}.ics`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -475,12 +661,24 @@
             }
           }
         } catch (e) {}
-        const first = createDefaultCar('Moje auto');
+        const first = createDefaultCar('Moje auto', 'car');
         return { cars: [first], activeCarId: first.id };
       });
 
       const [tab, setTab] = useState('overview');
       const [toast, setToast] = useState('');
+
+      const [openSections, setOpenSections] = useState({
+        specs: false,
+        parts: false,
+        tires: false,
+        deadlines: false,
+        components: false
+      });
+
+      const toggleSection = (key) => {
+        setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
+      };
 
       const [garageModal, setGarageModal] = useState(false);
       const [settingsModal, setSettingsModal] = useState(false);
@@ -489,6 +687,7 @@
       const [specsModal, setSpecsModal] = useState(false);
       const [partModal, setPartModal] = useState(null);
       const [tireModal, setTireModal] = useState(null);
+      const [wheelsModal, setWheelsModal] = useState(false);
       const [deadlineModal, setDeadlineModal] = useState(null);
       const [componentModal, setComponentModal] = useState(null);
       const [planModal, setPlanModal] = useState(null);
@@ -496,7 +695,6 @@
       const [historyModal, setHistoryModal] = useState(null);
       const [confirmDialog, setConfirmDialog] = useState(null);
 
-      // Lokální draft pro Nastavení (umožňuje pohodlně smazat celé pole na iOS klávesnici bez skákání nuly)
       const [oilKmLimitDraft, setOilKmLimitDraft] = useState('15000');
       const [oilMonthsLimitDraft, setOilMonthsLimitDraft] = useState('12');
 
@@ -521,6 +719,8 @@
         return garage.cars.find(c => c.id === garage.activeCarId) || garage.cars[0];
       }, [garage]);
 
+      const vehicleCfg = useMemo(() => getVehicleConfig(activeCar.type), [activeCar.type]);
+
       const updateActiveCar = useCallback((updater) => {
         setGarage(prev => ({
           ...prev,
@@ -529,13 +729,15 @@
       }, []);
 
       const openSettings = () => {
-        setOilKmLimitDraft(String(activeCar.oil.intervalKm || 15000));
-        setOilMonthsLimitDraft(String(activeCar.oil.intervalMonths || 12));
+        setOilKmLimitDraft(String(activeCar.oil.intervalKm || vehicleCfg.defaultOilInterval || 15000));
+        setOilMonthsLimitDraft(String(activeCar.oil.intervalMonths || vehicleCfg.defaultOilMonths || 12));
         setSettingsModal(true);
       };
 
       const commitSettingsDrafts = () => {
-        const kmLimit = parseCleanInt(oilKmLimitDraft) || 15000;
+        if (!vehicleCfg.hasOil) return;
+        const defInterval = vehicleCfg.defaultOilInterval || 15000;
+        const kmLimit = parseCleanInt(oilKmLimitDraft) || defInterval;
         const monthsLimit = parseCleanInt(oilMonthsLimitDraft) || 12;
         setOilKmLimitDraft(String(kmLimit));
         setOilMonthsLimitDraft(String(monthsLimit));
@@ -548,7 +750,15 @@
       const today = todayISO();
       const currentYear = new Date().getFullYear();
 
+      const oilWarnThreshold = useMemo(() => {
+        const lim = Number(activeCar.oil.intervalKm) || vehicleCfg.defaultOilInterval || 15000;
+        return Math.max(1, Math.round(lim * 0.1));
+      }, [activeCar.oil.intervalKm, vehicleCfg.defaultOilInterval]);
+
       const oilStatus = useMemo(() => {
+        if (!vehicleCfg.hasOil) {
+          return { configured: false, kmDriven: null, kmRemaining: null, kmRatio: 0, daysRemaining: null, dueDateISO: '', timeRatio: 0 };
+        }
         const { lastChangeKm, lastChangeDate, intervalKm, intervalMonths } = activeCar.oil;
         const currentKm = Number(activeCar.odometer.km) || 0;
         const hasKmData = lastChangeKm !== null && lastChangeKm !== '' && !isNaN(Number(lastChangeKm));
@@ -587,17 +797,21 @@
           dueDateISO,
           timeRatio
         };
-      }, [activeCar.oil, activeCar.odometer.km, today]);
+      }, [activeCar.oil, activeCar.odometer.km, today, vehicleCfg.hasOil]);
 
       const tireSeasonAdvice = useMemo(() => {
+        if (vehicleCfg.tireMode !== 'seasonal') {
+          return { level: 'green', badge: null, hint: '', semaforText: null };
+        }
         return getTireSeasonAdvice(
           activeCar.activeTireSeason,
           today,
           activeCar.seasonalTireReminder !== false
         );
-      }, [activeCar.activeTireSeason, activeCar.seasonalTireReminder, today]);
+      }, [activeCar.activeTireSeason, activeCar.seasonalTireReminder, today, vehicleCfg.tireMode]);
 
       const deadlinesWithDays = useMemo(() => {
+        if (!vehicleCfg.hasDeadlines) return [];
         return activeCar.deadlines
           .map(d => ({
             ...d,
@@ -609,11 +823,32 @@
             if (b.daysLeft === null) return -1;
             return a.daysLeft - b.daysLeft;
           });
-      }, [activeCar.deadlines, today]);
+      }, [activeCar.deadlines, today, vehicleCfg.hasDeadlines]);
 
       const nearestDeadline = useMemo(() => {
         return deadlinesWithDays.find(d => d.daysLeft !== null) || null;
       }, [deadlinesWithDays]);
+
+      const activeTireSlots = useMemo(() => {
+        if (vehicleCfg.tireMode === 'seasonal') {
+          return [
+            { key: 'summer', icon: '☀️', label: 'Letní sada' },
+            { key: 'winter', icon: '❄️', label: 'Zimní sada' }
+          ];
+        }
+        if (vehicleCfg.tireMode === 'moto') {
+          return [
+            { key: 'front', icon: '🛞', label: 'Přední pneu' },
+            { key: 'rear', icon: '🛞', label: 'Zadní pneu' }
+          ];
+        }
+        if (vehicleCfg.tireMode === 'single') {
+          return [
+            { key: 'single', icon: '🛞', label: 'Pneumatiky vozíku' }
+          ];
+        }
+        return [];
+      }, [vehicleCfg.tireMode]);
 
       const semafor = useMemo(() => {
         let level = 'green';
@@ -625,72 +860,117 @@
           else if (newLevel === 'orange' && level !== 'red') level = 'orange';
         };
 
-        // 1. Olej
-        if (oilStatus.kmRemaining !== null) {
-          if (oilStatus.kmRemaining <= 0) escalate('red', `Motorový olej přetažen o ${formatKm(Math.abs(oilStatus.kmRemaining))}`);
-          else if (oilStatus.kmRemaining <= 1500) escalate('orange', `Výměna oleje za ${formatKm(oilStatus.kmRemaining)}`);
-        }
-        if (oilStatus.daysRemaining !== null) {
-          if (oilStatus.daysRemaining < 0) escalate('red', `Interval oleje po termínu o ${Math.abs(oilStatus.daysRemaining)} dní`);
-          else if (oilStatus.daysRemaining <= 30) escalate('orange', `Časový limit oleje za ${oilStatus.daysRemaining} dní`);
+        if (vehicleCfg.hasOil) {
+          if (oilStatus.kmRemaining !== null) {
+            if (oilStatus.kmRemaining <= 0) escalate('red', `Motorový olej přetažen o ${formatCounter(Math.abs(oilStatus.kmRemaining), vehicleCfg.unit)}`);
+            else if (oilStatus.kmRemaining <= oilWarnThreshold) escalate('orange', `Výměna oleje za ${formatCounter(oilStatus.kmRemaining, vehicleCfg.unit)}`);
+          }
+          if (oilStatus.daysRemaining !== null) {
+            if (oilStatus.daysRemaining < 0) escalate('red', `Interval oleje po termínu o ${Math.abs(oilStatus.daysRemaining)} dní`);
+            else if (oilStatus.daysRemaining <= 30) escalate('orange', `Časový limit oleje za ${oilStatus.daysRemaining} dní`);
+          }
         }
 
-        // 2. Sezónní přezutí pneumatik podle data
-        if (tireSeasonAdvice.semaforText && (tireSeasonAdvice.level === 'orange' || tireSeasonAdvice.level === 'red')) {
+        if (vehicleCfg.tireMode === 'seasonal' && tireSeasonAdvice.semaforText && (tireSeasonAdvice.level === 'orange' || tireSeasonAdvice.level === 'red')) {
           escalate(tireSeasonAdvice.level, tireSeasonAdvice.semaforText);
         }
 
-        // 3. Administrativa
-        deadlinesWithDays.forEach(d => {
-          if (d.daysLeft !== null) {
-            if (d.daysLeft < 0) escalate('red', `${d.title}: po termínu (${Math.abs(d.daysLeft)} dní)`);
-            else if (d.daysLeft <= 30) escalate('orange', `${d.title}: zbývá ${d.daysLeft} dní`);
-          }
-        });
+        if (vehicleCfg.hasDeadlines) {
+          deadlinesWithDays.forEach(d => {
+            if (d.daysLeft !== null) {
+              if (d.daysLeft < 0) escalate('red', `${d.title}: po termínu (${Math.abs(d.daysLeft)} dní)`);
+              else if (d.daysLeft <= 30) escalate('orange', `${d.title}: zbývá ${d.daysLeft} dní`);
+            }
+          });
+        }
 
-        // 4. Stáří pneu (DOT >= 5 let)
-        ['summer', 'winter'].forEach(season => {
-          const t = activeCar.tires[season];
-          const yr = parseDotYear(t.dot);
+        activeTireSlots.forEach(slot => {
+          const t = activeCar.tires[slot.key];
+          const yr = parseDotYear(t?.dot);
           if (yr) {
             const age = currentYear - yr;
-            const label = season === 'summer' ? 'Letní pneu' : 'Zimní pneu';
-            if (age >= 6) escalate('orange', `${label} mají ${age} let (DOT ${t.dot})`);
-            else if (age === 5) escalate('orange', `${label} dosáhly stáří 5 let`);
+            if (age >= 6) escalate('orange', `${slot.label} mají ${age} let (DOT ${t.dot})`);
+            else if (age === 5) escalate('orange', `${slot.label} dosáhly stáří 5 let`);
           }
         });
 
-        // 5. Baterie
-        const bat = activeCar.components.battery;
-        if (bat.installedDate) {
-          const days = daysBetween(bat.installedDate, today);
-          if (days !== null) {
-            const years = days / 365.25;
-            const limit = Number(bat.lifeYears) || 5;
-            if (years >= limit) escalate('orange', `Autobaterie má ${years.toFixed(1).replace('.', ',')} roku (limit ${limit} let)`);
+        if (vehicleCfg.hasBattery) {
+          const bat = activeCar.components.battery;
+          if (bat.installedDate) {
+            const days = daysBetween(bat.installedDate, today);
+            if (days !== null) {
+              const years = days / 365.25;
+              const limit = Number(bat.lifeYears) || 5;
+              if (years >= limit) escalate('orange', `Baterie má ${years.toFixed(1).replace('.', ',')} roku (limit ${limit} let)`);
+            }
           }
         }
 
-        // 6. Rozvody
-        const tim = activeCar.components.timing;
-        if (tim.hasInterval) {
-          if (tim.changedKm !== null && tim.changedKm !== '' && Number(tim.intervalKm) > 0) {
-            const remKm = Number(tim.intervalKm) - Math.max(0, (Number(activeCar.odometer.km) || 0) - Number(tim.changedKm));
-            if (remKm <= 0) escalate('red', `Rozvody motoru po limitu o ${formatKm(Math.abs(remKm))}`);
-            else if (remKm <= 10000) escalate('orange', `Rozvody motoru za ${formatKm(remKm)}`);
-          }
-          if (tim.changedDate && Number(tim.intervalYears) > 0) {
-            const dueISO = addMonthsISO(tim.changedDate, Number(tim.intervalYears) * 12);
-            const remDays = daysBetween(today, dueISO);
-            if (remDays !== null) {
-              if (remDays < 0) escalate('red', `Rozvody motoru přesáhly časový interval`);
-              else if (remDays <= 60) escalate('orange', `Časový limit rozvodů za ${remDays} dní`);
+        if (vehicleCfg.hasTiming) {
+          const tim = activeCar.components.timing;
+          if (tim.hasInterval) {
+            const warnKm = Math.max(1000, Math.round((Number(tim.intervalKm) || 10000) * 0.08));
+            if (tim.changedKm !== null && tim.changedKm !== '' && Number(tim.intervalKm) > 0) {
+              const remKm = Number(tim.intervalKm) - Math.max(0, (Number(activeCar.odometer.km) || 0) - Number(tim.changedKm));
+              if (remKm <= 0) escalate('red', `${vehicleCfg.timingTitle}: po limitu o ${formatCounter(Math.abs(remKm), vehicleCfg.unit)}`);
+              else if (remKm <= warnKm) escalate('orange', `${vehicleCfg.timingTitle}: zbývá ${formatCounter(remKm, vehicleCfg.unit)}`);
+            }
+            if (tim.changedDate && Number(tim.intervalYears) > 0) {
+              const dueISO = addMonthsISO(tim.changedDate, Number(tim.intervalYears) * 12);
+              const remDays = daysBetween(today, dueISO);
+              if (remDays !== null) {
+                if (remDays < 0) escalate('red', `${vehicleCfg.timingTitle}: překročen časový interval`);
+                else if (remDays <= 60) escalate('orange', `${vehicleCfg.timingTitle}: časový limit za ${remDays} dní`);
+              }
             }
           }
         }
 
         return { level, alerts };
-      }, [oilStatus, tireSeasonAdvice, deadlinesWithDays, activeCar, currentYear, today]);
+      }, [oilStatus, oilWarnThreshold, tireSeasonAdvice, deadlinesWithDays, activeTireSlots, activeCar, currentYear, today, vehicleCfg]);
+
+      const deadlinesAlertLevel = useMemo(() => {
+        if (deadlinesWithDays.some(d => d.daysLeft !== null && d.daysLeft < 0)) return 'red';
+        if (deadlinesWithDays.some(d => d.daysLeft !== null && d.daysLeft <= 30)) return 'orange';
+        if (deadlinesWithDays.some(d => d.daysLeft !== null)) return 'green';
+        return 'none';
+      }, [deadlinesWithDays]);
+
+      const tiresAlertLevel = useMemo(() => {
+        if (vehicleCfg.tireMode === 'seasonal' && tireSeasonAdvice.level === 'red') return 'red';
+        if (vehicleCfg.tireMode === 'seasonal' && tireSeasonAdvice.level === 'orange') return 'orange';
+        const hasOldDot = activeTireSlots.some(s => {
+          const yr = parseDotYear(activeCar.tires[s.key]?.dot);
+          return yr && (currentYear - yr) >= 5;
+        });
+        if (hasOldDot) return 'orange';
+        return 'none';
+      }, [vehicleCfg.tireMode, tireSeasonAdvice.level, activeTireSlots, activeCar.tires, currentYear]);
+
+      const componentsAlertLevel = useMemo(() => {
+        if (vehicleCfg.hasTiming && activeCar.components.timing.hasInterval) {
+          const tim = activeCar.components.timing;
+          if (tim.changedKm !== null && tim.changedKm !== '' && Number(tim.intervalKm) > 0) {
+            const remKm = Number(tim.intervalKm) - Math.max(0, (Number(activeCar.odometer.km) || 0) - Number(tim.changedKm));
+            const warnKm = Math.max(1000, Math.round((Number(tim.intervalKm) || 10000) * 0.08));
+            if (remKm <= 0) return 'red';
+            if (remKm <= warnKm) return 'orange';
+          }
+          if (tim.changedDate && Number(tim.intervalYears) > 0) {
+            const dueISO = addMonthsISO(tim.changedDate, Number(tim.intervalYears) * 12);
+            const remDays = daysBetween(today, dueISO);
+            if (remDays !== null && remDays < 0) return 'red';
+            if (remDays !== null && remDays <= 60) return 'orange';
+          }
+        }
+        if (vehicleCfg.hasBattery && activeCar.components.battery.installedDate) {
+          const days = daysBetween(activeCar.components.battery.installedDate, today);
+          if (days !== null && (days / 365.25) >= (Number(activeCar.components.battery.lifeYears) || 5)) {
+            return 'orange';
+          }
+        }
+        return 'none';
+      }, [vehicleCfg, activeCar.components, activeCar.odometer.km, today]);
 
       const odometerAgeText = useMemo(() => {
         if (!activeCar.odometer.updatedAt) return 'Zatím nezapsáno';
@@ -708,7 +988,6 @@
           .reduce((acc, item) => acc + (Number(item.cost) || 0), 0);
       }, [activeCar.serviceHistory, currentYear]);
 
-      // Export JSON s podporou nativního iOS Share Sheetu (Uložit do Souborů / iCloud Drive)
       const downloadJsonFallback = (jsonString, filename) => {
         const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
         const url = URL.createObjectURL(blob);
@@ -725,7 +1004,7 @@
       const handleExportJSON = async (forceDirectDownload = false) => {
         const payload = {
           app: 'AutoAsistent',
-          version: 2,
+          version: 3,
           exportedAt: new Date().toISOString(),
           ...garage
         };
@@ -760,9 +1039,18 @@
             if (Array.isArray(parsed.cars) && parsed.cars.length > 0) {
               const cars = parsed.cars.map(normalizeCar);
               const activeId = cars.some(c => c.id === parsed.activeCarId) ? parsed.activeCarId : cars[0].id;
-              setGarage({ cars, activeCarId: activeId });
-              setSettingsModal(false);
-              showToast('✅ Garáž byla úspěšně obnovena ze zálohy');
+              setConfirmDialog({
+                title: 'Obnovit data ze zálohy?',
+                text: `Současná data v aplikaci budou nahrazena zálohou (${cars.length} ${cars.length === 1 ? 'položka' : cars.length < 5 ? 'položky' : 'položek'} v garáži).`,
+                confirmText: 'Obnovit zálohu',
+                isDanger: true,
+                onConfirm: () => {
+                  setGarage({ cars, activeCarId: activeId });
+                  setConfirmDialog(null);
+                  setSettingsModal(false);
+                  showToast('✅ Garáž byla obnovena ze zálohy');
+                }
+              });
             } else {
               showToast('❌ Neplatný formát souboru zálohy');
             }
@@ -774,7 +1062,6 @@
         reader.readAsText(file);
       };
 
-      // 1. Tachometr
       const [kmInput, setKmInput] = useState('');
       const [kmDateInput, setKmDateInput] = useState(today);
       const openKmModal = () => {
@@ -785,7 +1072,7 @@
       const saveKmModal = () => {
         const val = parseCleanInt(kmInput);
         if (val === null || val < 0) {
-          showToast('Zadejte platný stav kilometrů');
+          showToast(`Zadejte platný stav (${vehicleCfg.unit})`);
           return;
         }
         updateActiveCar(c => ({
@@ -793,10 +1080,9 @@
           odometer: { km: val, updatedAt: kmDateInput || todayISO() }
         }));
         setKmModal(false);
-        showToast('✓ Tachometr aktualizován');
+        showToast(`✓ ${vehicleCfg.counterTitle} aktualizován`);
       };
 
-      // 2. Výměna oleje ('new' = nová výměna, 'edit' = oprava poslední výměny bez duplicity)
       const [oilModalMode, setOilModalMode] = useState('new');
       const [oilKmInput, setOilKmInput] = useState('');
       const [oilDateInput, setOilDateInput] = useState(today);
@@ -829,7 +1115,7 @@
       const saveOilModal = () => {
         const kmVal = parseCleanInt(oilKmInput);
         if (kmVal === null || kmVal < 0) {
-          showToast('Zadejte stav km při výměně');
+          showToast(`Zadejte stav (${vehicleCfg.unit}) při výměně`);
           return;
         }
         const dateVal = oilDateInput || todayISO();
@@ -894,68 +1180,74 @@
         showToast('🛢️ Výměna oleje uložena');
       };
 
-      // 3. Garáž
       const [newCarName, setNewCarName] = useState('');
+      const [newCarType, setNewCarType] = useState('car');
       const [editingCarId, setEditingCarId] = useState(null);
       const [editingCarName, setEditingCarName] = useState('');
+      const [editingCarType, setEditingCarType] = useState('car');
 
       const handleAddCar = () => {
-        if (!newCarName.trim()) return;
-        const created = createDefaultCar(newCarName.trim());
+        if (!newCarName.trim()) {
+          showToast('Zadejte název (např. Vozík Agados)');
+          return;
+        }
+        const created = createDefaultCar(newCarName.trim(), newCarType);
+        const cfg = getVehicleConfig(newCarType);
         setGarage(prev => ({
           cars: [...prev.cars, created],
           activeCarId: created.id
         }));
+        setOpenSections({ specs: false, parts: false, tires: false, deadlines: false, components: false });
         setNewCarName('');
+        setNewCarType('car');
         setGarageModal(false);
-        showToast(`🚗 Přidáno auto: ${created.name}`);
+        showToast(`${cfg.icon} Přidáno: ${created.name}`);
       };
 
       const handleSaveCarRename = (carId) => {
         if (!editingCarName.trim()) return;
         setGarage(prev => ({
           ...prev,
-          cars: prev.cars.map(c => (c.id === carId ? { ...c, name: editingCarName.trim() } : c))
+          cars: prev.cars.map(c => (c.id === carId ? { ...c, name: editingCarName.trim(), type: editingCarType } : c))
         }));
         setEditingCarId(null);
-        showToast('✓ Název auta upraven');
+        showToast('✓ Položka v garáži upravena');
       };
 
       const requestDeleteCar = (car) => {
+        const cfg = getVehicleConfig(car.type);
         setConfirmDialog({
           title: `Smazat "${car.name}"?`,
-          text: 'Trvale se vymažou všechny záznamy, doklady, díly i servisní historie tohoto vozu.',
-          confirmText: 'Smazat auto',
+          text: `Trvale se vymažou všechny záznamy, doklady, díly i servisní historie této položky (${cfg.label.toLowerCase()}).`,
+          confirmText: 'Smazat',
           isDanger: true,
           onConfirm: () => {
             setGarage(prev => {
               const remaining = prev.cars.filter(c => c.id !== car.id);
               if (remaining.length === 0) {
-                const fresh = createDefaultCar('Moje auto');
+                const fresh = createDefaultCar('Moje auto', 'car');
                 return { cars: [fresh], activeCarId: fresh.id };
               }
               const nextActive = prev.activeCarId === car.id ? remaining[0].id : prev.activeCarId;
               return { cars: remaining, activeCarId: nextActive };
             });
             setConfirmDialog(null);
-            showToast('Auto bylo odstraněno');
+            showToast('Položka byla odstraněna z garáže');
           }
         });
       };
 
-      // 4. Technický tahák
       const [specsForm, setSpecsForm] = useState(activeCar.specs);
       const openSpecsModal = () => {
         setSpecsForm({ ...activeCar.specs });
         setSpecsModal(true);
       };
       const saveSpecsModal = () => {
-        updateActiveCar(c => ({ ...c, specs: { ...specsForm } }));
+        updateActiveCar(c => ({ ...c, specs: { ...c.specs, ...specsForm } }));
         setSpecsModal(false);
         showToast('✓ Technický tahák uložen');
       };
 
-      // 5. Spotřební díly a kódy
       const [partForm, setPartForm] = useState({ category: '', code: '', note: '' });
       const openAddPart = () => {
         setPartForm({ category: '', code: '', note: '' });
@@ -988,31 +1280,59 @@
       const requestDeletePart = (item) => {
         setConfirmDialog({
           title: `Smazat "${item.category}"?`,
-          text: 'Položka bude odstraněna ze seznamu spotřebních dílů.',
+          text: 'Položka bude trvale odstraněna ze seznamu spotřebních dílů.',
           confirmText: 'Smazat',
           isDanger: true,
           onConfirm: () => {
             updateActiveCar(c => ({ ...c, parts: c.parts.filter(p => p.id !== item.id) }));
             setConfirmDialog(null);
             setPartModal(null);
+            showToast('Díl byl odstraněn');
           }
         });
       };
 
-      // 6. Pneumatiky
       const [tireForm, setTireForm] = useState({ brand: '', size: '', dot: '', note: '' });
-      const openTireModal = (season) => {
-        setTireForm({ ...activeCar.tires[season] });
-        setTireModal(season);
+      const openTireModal = (slotKey) => {
+        setTireForm({ ...(activeCar.tires[slotKey] || { brand: '', size: '', dot: '', note: '' }) });
+        setTireModal(slotKey);
       };
       const saveTireModal = () => {
-        const season = tireModal;
+        const slotKey = tireModal;
         updateActiveCar(c => ({
           ...c,
-          tires: { ...c.tires, [season]: { ...tireForm } }
+          tires: {
+            ...c.tires,
+            [slotKey]: {
+              brand: (tireForm.brand || '').trim(),
+              size: (tireForm.size || '').trim(),
+              dot: (tireForm.dot || '').trim(),
+              note: (tireForm.note || '').trim()
+            }
+          }
         }));
         setTireModal(null);
-        showToast('✓ Sada pneumatik uložena');
+        showToast('✓ Pneumatiky uloženy');
+      };
+      const requestClearTireSet = (slotKey, slotLabel) => {
+        setConfirmDialog({
+          title: `Vymazat údaje u "${slotLabel}"?`,
+          text: 'Značka, rozměr, DOT a poznámka této sady budou vymazány.',
+          confirmText: 'Vymazat',
+          isDanger: true,
+          onConfirm: () => {
+            updateActiveCar(c => ({
+              ...c,
+              tires: {
+                ...c.tires,
+                [slotKey]: { brand: '', size: '', dot: '', note: '' }
+              }
+            }));
+            setConfirmDialog(null);
+            setTireModal(null);
+            showToast('Údaje o pneumatikách vymazány');
+          }
+        });
       };
       const handleSwapTires = () => {
         const nextSeason = activeCar.activeTireSeason === 'summer' ? 'winter' : 'summer';
@@ -1020,7 +1340,37 @@
         showToast(nextSeason === 'summer' ? '☀️ Přezuto na letní sadu' : '❄️ Přezuto na zimní sadu');
       };
 
-      // 7. Administrativa & Termíny
+      const [wheelsInput, setWheelsInput] = useState('');
+      const openWheelsModal = () => {
+        setWheelsInput(activeCar.tires.approvedWheels || '');
+        setWheelsModal(true);
+      };
+      const saveWheelsModal = () => {
+        updateActiveCar(c => ({
+          ...c,
+          tires: { ...c.tires, approvedWheels: wheelsInput.trim() }
+        }));
+        setWheelsModal(false);
+        showToast('✓ Schválená kola uložena');
+      };
+      const requestClearApprovedWheels = () => {
+        setConfirmDialog({
+          title: 'Vymazat schválená kola?',
+          text: 'Zapsané rozměry ráfků a pneumatik z TP budou odstraněny.',
+          confirmText: 'Vymazat',
+          isDanger: true,
+          onConfirm: () => {
+            updateActiveCar(c => ({
+              ...c,
+              tires: { ...c.tires, approvedWheels: '' }
+            }));
+            setConfirmDialog(null);
+            setWheelsModal(false);
+            showToast('Schválená kola vymazána');
+          }
+        });
+      };
+
       const [deadlineForm, setDeadlineForm] = useState({ title: '', date: '', note: '' });
       const openAddDeadline = () => {
         setDeadlineForm({ title: '', date: '', note: '' });
@@ -1053,18 +1403,18 @@
       const requestDeleteDeadline = (item) => {
         setConfirmDialog({
           title: `Odstranit "${item.title}"?`,
-          text: 'Tento termín bude odebrán ze sledovaných událostí.',
+          text: 'Tento termín bude trvale odebrán ze sledovaných událostí.',
           confirmText: 'Odstranit',
           isDanger: true,
           onConfirm: () => {
             updateActiveCar(c => ({ ...c, deadlines: c.deadlines.filter(d => d.id !== item.id) }));
             setConfirmDialog(null);
             setDeadlineModal(null);
+            showToast('Termín byl odstraněn');
           }
         });
       };
 
-      // 8. Dlouhodobé komponenty
       const [batteryForm, setBatteryForm] = useState(activeCar.components.battery);
       const [timingForm, setTimingForm] = useState(activeCar.components.timing);
 
@@ -1088,8 +1438,8 @@
               timing: {
                 ...timingForm,
                 changedKm: parsedChangedKm,
-                intervalKm: parseCleanInt(timingForm.intervalKm) || 120000,
-                intervalYears: parseCleanInt(timingForm.intervalYears) || 6
+                intervalKm: parseCleanInt(timingForm.intervalKm) || vehicleCfg.defaultTimingKm || 120000,
+                intervalYears: parseCleanInt(timingForm.intervalYears) || vehicleCfg.defaultTimingYears || 6
               }
             }
           }));
@@ -1098,7 +1448,6 @@
         showToast('✓ Uloženo');
       };
 
-      // 9. Plán & Archiv oprav
       const [planForm, setPlanForm] = useState({ title: '', targetKm: '', estimatedCost: '', note: '' });
       const openAddPlan = () => {
         setPlanForm({ title: '', targetKm: '', estimatedCost: '', note: '' });
@@ -1120,7 +1469,7 @@
         }
         const entry = {
           title: planForm.title.trim(),
-          targetKm: parseCleanInt(planForm.targetKm) || '',
+          targetKm: vehicleCfg.hasCounter ? (parseCleanInt(planForm.targetKm) || '') : '',
           estimatedCost: parseCleanInt(planForm.estimatedCost) || '',
           note: planForm.note.trim()
         };
@@ -1133,12 +1482,28 @@
         setPlanModal(null);
         showToast('✓ Úkol uložen do plánu');
       };
+      const requestDeletePlan = (task) => {
+        setConfirmDialog({
+          title: 'Smazat z plánu?',
+          text: `Úkol "${task.title}" bude odstraněn bez uložení do archivu.`,
+          confirmText: 'Smazat',
+          isDanger: true,
+          onConfirm: () => {
+            updateActiveCar(c => ({ ...c, plannedTasks: c.plannedTasks.filter(t => t.id !== task.id) }));
+            setConfirmDialog(null);
+            setPlanModal(null);
+            showToast('Úkol smazán z plánu');
+          }
+        });
+      };
 
       const [completeForm, setCompleteForm] = useState({ date: today, km: '', cost: '', note: '' });
       const openCompletePlan = (task) => {
         setCompleteForm({
           date: todayISO(),
-          km: activeCar.odometer.km > 0 ? String(activeCar.odometer.km) : (task.targetKm ? String(task.targetKm) : ''),
+          km: vehicleCfg.hasCounter
+            ? (activeCar.odometer.km > 0 ? String(activeCar.odometer.km) : (task.targetKm ? String(task.targetKm) : ''))
+            : '',
           cost: task.estimatedCost ? String(task.estimatedCost) : '',
           note: task.note || ''
         });
@@ -1147,13 +1512,17 @@
       const confirmCompletePlan = () => {
         const task = completePlanModal;
         const parsedKm = parseCleanInt(completeForm.km);
-        const kmVal = parsedKm !== null ? parsedKm : (Number(activeCar.odometer.km) || 0);
+        const kmVal = vehicleCfg.hasCounter
+          ? (parsedKm !== null ? parsedKm : (Number(activeCar.odometer.km) || 0))
+          : 0;
         const costVal = parseCleanInt(completeForm.cost) || 0;
         const dateVal = completeForm.date || todayISO();
 
         updateActiveCar(c => ({
           ...c,
-          odometer: kmVal > (Number(c.odometer.km) || 0) ? { km: kmVal, updatedAt: dateVal } : c.odometer,
+          odometer: vehicleCfg.hasCounter && kmVal > (Number(c.odometer.km) || 0)
+            ? { km: kmVal, updatedAt: dateVal }
+            : c.odometer,
           plannedTasks: c.plannedTasks.filter(t => t.id !== task.id),
           serviceHistory: [
             {
@@ -1176,7 +1545,7 @@
         setHistoryForm({
           date: todayISO(),
           title: '',
-          km: activeCar.odometer.km > 0 ? String(activeCar.odometer.km) : '',
+          km: vehicleCfg.hasCounter && activeCar.odometer.km > 0 ? String(activeCar.odometer.km) : '',
           cost: '',
           note: ''
         });
@@ -1186,7 +1555,7 @@
         setHistoryForm({
           date: item.date || todayISO(),
           title: item.title || '',
-          km: item.km !== null && item.km !== undefined ? String(item.km) : '',
+          km: vehicleCfg.hasCounter && item.km !== null && item.km !== undefined && item.km > 0 ? String(item.km) : '',
           cost: item.cost !== null && item.cost !== undefined ? String(item.cost) : '',
           note: item.note || ''
         });
@@ -1197,7 +1566,7 @@
           showToast('Zadejte název servisního úkonu');
           return;
         }
-        const kmVal = parseCleanInt(historyForm.km) || 0;
+        const kmVal = vehicleCfg.hasCounter ? (parseCleanInt(historyForm.km) || 0) : 0;
         const costVal = parseCleanInt(historyForm.cost) || 0;
         const dateVal = historyForm.date || todayISO();
 
@@ -1207,7 +1576,6 @@
             ? [{ id: uid('srv'), date: dateVal, title: historyForm.title.trim(), km: kmVal, cost: costVal, note: historyForm.note.trim() }, ...c.serviceHistory]
             : c.serviceHistory.map(h => (h.id === historyModal.id ? { ...h, date: dateVal, title: historyForm.title.trim(), km: kmVal, cost: costVal, note: historyForm.note.trim() } : h));
 
-          // Pokud uživatel v Archivu opraví poslední záznam o výměně oleje, rovnou sesynchronizujeme i kartu Motorový olej
           const isLinkedOilRecord = !isNew && c.oil.lastHistoryId && historyModal.id === c.oil.lastHistoryId;
           const nextOil = isLinkedOilRecord
             ? { ...c.oil, lastChangeKm: kmVal > 0 ? kmVal : c.oil.lastChangeKm, lastChangeDate: dateVal }
@@ -1216,7 +1584,9 @@
           return {
             ...c,
             oil: nextOil,
-            odometer: isNew && kmVal > (Number(c.odometer.km) || 0) ? { km: kmVal, updatedAt: dateVal } : c.odometer,
+            odometer: vehicleCfg.hasCounter && isNew && kmVal > (Number(c.odometer.km) || 0)
+              ? { km: kmVal, updatedAt: dateVal }
+              : c.odometer,
             serviceHistory: nextList
           };
         });
@@ -1243,55 +1613,61 @@
         return [...activeCar.serviceHistory].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
       }, [activeCar.serviceHistory]);
 
-      const activeTireObj = activeCar.tires[activeCar.activeTireSeason];
+      const activeTireObj = activeCar.tires[activeCar.activeTireSeason] || { brand: '', size: '', dot: '', note: '' };
       const activeTireYear = parseDotYear(activeTireObj.dot);
       const activeTireAge = activeTireYear ? currentYear - activeTireYear : null;
+      const activeTireSummaryLine = [activeTireObj.brand, activeTireObj.size].filter(Boolean).join(' • ');
+
+      const filledPartsCount = useMemo(() => {
+        return activeCar.parts.filter(p => Boolean(p.code && p.code.trim())).length;
+      }, [activeCar.parts]);
+
+      const tireModalMeta = useMemo(() => {
+        if (!tireModal) return null;
+        return activeTireSlots.find(s => s.key === tireModal) || { key: tireModal, icon: '🛞', label: 'Pneumatiky' };
+      }, [tireModal, activeTireSlots]);
+
+      const renderStatusDot = (lvl) => {
+        if (lvl === 'red') return <span className="w-2.5 h-2.5 rounded-full bg-[#FF453A] shadow-[0_0_8px_#FF453A] inline-block shrink-0" />;
+        if (lvl === 'orange') return <span className="w-2.5 h-2.5 rounded-full bg-[#FF9F0A] shadow-[0_0_8px_#FF9F0A] inline-block shrink-0" />;
+        if (lvl === 'green') return <span className="w-2 h-2 rounded-full bg-[#30D158] inline-block shrink-0" />;
+        return null;
+      };
 
       return (
         <div className="min-h-screen flex flex-col bg-black text-white select-none">
-          {/* TOAST NOTIFIKACE */}
           {toast && (
-            <div className="fixed top-20 left-4 right-4 z-[70] max-w-md mx-auto bg-[#2C2C2E] border border-zinc-700 text-white font-semibold py-3 px-4 rounded-2xl shadow-2xl text-center text-sm pointer-events-none">
+            <div className="fixed top-20 left-4 right-4 z-[70] max-w-md mx-auto bg-[#2C2C2E] border border-zinc-700 text-white font-semibold py-3 px-4 rounded-2xl shadow-2xl text-center text-sm pointer-events-none wrap-anywhere">
               {toast}
             </div>
           )}
 
           {/* HORNÍ LIŠTA */}
           <header className="sticky-header border-b border-zinc-900 px-4">
-            <div className="max-w-md mx-auto flex items-center justify-between gap-2">
+            <div className="max-w-md mx-auto flex items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => setGarageModal(true)}
-                className="flex items-center gap-2 bg-[#1C1C1E] border border-zinc-800 active:bg-[#2C2C2E] px-3.5 py-2.5 rounded-2xl min-h-[44px] max-w-[58%]"
+                className="flex items-center gap-2.5 bg-[#1C1C1E] border border-zinc-800 active:bg-[#2C2C2E] px-3.5 py-2.5 rounded-2xl min-h-[44px] flex-1 min-w-0 text-left"
               >
-                <span className="text-base">🚗</span>
-                <div className="text-left truncate">
-                  <span className="block text-sm font-bold leading-tight truncate">{activeCar.name}</span>
+                <span className="text-lg shrink-0">{vehicleCfg.icon}</span>
+                <div className="min-w-0 flex-1">
+                  <span className="block text-sm font-bold leading-snug wrap-anywhere">{activeCar.name}</span>
                   {activeCar.specs.spz && (
-                    <span className="block text-[11px] text-zinc-400 font-mono leading-tight truncate">{activeCar.specs.spz}</span>
+                    <span className="block text-[11px] text-zinc-400 font-mono leading-snug wrap-anywhere">{activeCar.specs.spz}</span>
                   )}
                 </div>
-                <span className="text-zinc-400 text-xs ml-0.5">▾</span>
+                <span className="text-zinc-400 text-xs ml-1 shrink-0">▾</span>
               </button>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={openKmModal}
-                  className="bg-[#0A84FF] active:opacity-85 text-white font-bold text-xs px-3.5 py-2.5 rounded-2xl min-h-[44px] flex items-center gap-1 shadow-md shadow-[#0A84FF]/20"
-                >
-                  <span className="text-sm leading-none">+</span>
-                  <span>Km</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={openSettings}
-                  aria-label="Nastavení a záloha"
-                  className="bg-[#1C1C1E] border border-zinc-800 active:bg-[#2C2C2E] text-zinc-200 w-11 h-11 rounded-2xl flex items-center justify-center text-lg"
-                >
-                  ⚙️
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={openSettings}
+                aria-label="Nastavení a záloha"
+                className="bg-[#1C1C1E] border border-zinc-800 active:bg-[#2C2C2E] text-zinc-200 w-11 h-11 rounded-2xl flex items-center justify-center text-lg shrink-0"
+              >
+                ⚙️
+              </button>
             </div>
           </header>
 
@@ -1300,7 +1676,6 @@
             {/* ZÁLOŽKA 1: PŘEHLED */}
             {tab === 'overview' && (
               <div className="space-y-4">
-                {/* SEMAFOR */}
                 <div
                   className={`p-4 rounded-3xl border ${
                     semafor.level === 'green'
@@ -1320,8 +1695,8 @@
                           : 'bg-[#FF453A] shadow-[0_0_12px_#FF453A]'
                       }`}
                     />
-                    <div>
-                      <h2 className="font-bold text-base leading-tight">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="font-bold text-base leading-snug wrap-anywhere">
                         {semafor.level === 'green'
                           ? 'Vše v pořádku'
                           : semafor.level === 'orange'
@@ -1336,7 +1711,7 @@
                   {semafor.alerts.length > 0 && (
                     <ul className="mt-3 space-y-1.5 pl-6 text-xs">
                       {semafor.alerts.map((a, i) => (
-                        <li key={i} className={`list-disc ${a.level === 'red' ? 'text-[#FF453A] font-semibold' : 'text-[#FF9F0A]'}`}>
+                        <li key={i} className={`list-disc wrap-anywhere ${a.level === 'red' ? 'text-[#FF453A] font-semibold' : 'text-[#FF9F0A]'}`}>
                           {a.text}
                         </li>
                       ))}
@@ -1344,109 +1719,111 @@
                   )}
                 </div>
 
-                {/* TACHOMETR */}
-                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Tachometr</span>
-                    <span className="text-xs text-zinc-400">{odometerAgeText}</span>
-                  </div>
-                  <div className="flex items-end justify-between gap-2">
-                    <div className="text-3xl font-extrabold tracking-tight font-mono">
-                      {activeCar.odometer.km > 0 ? formatKm(activeCar.odometer.km) : '0 km'}
+                {vehicleCfg.hasCounter && (
+                  <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">{vehicleCfg.counterTitle}</span>
+                      <span className="text-xs text-zinc-400">{odometerAgeText}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={openKmModal}
-                      className="bg-[#2C2C2E] active:bg-zinc-700 text-[#0A84FF] font-bold text-xs px-4 py-2.5 rounded-xl min-h-[44px]"
-                    >
-                      Zapsat stav
-                    </button>
+                    <div className="flex items-end justify-between gap-3 flex-wrap">
+                      <div className="text-3xl font-extrabold tracking-tight font-mono wrap-anywhere">
+                        {activeCar.odometer.km > 0 ? formatCounter(activeCar.odometer.km, vehicleCfg.unit) : `0 ${vehicleCfg.unit}`}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={openKmModal}
+                        className="bg-[#2C2C2E] active:bg-zinc-700 text-[#0A84FF] font-bold text-xs px-4 py-2.5 rounded-xl min-h-[44px] shrink-0"
+                      >
+                        Zapsat stav
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
 
-                {/* MOTOROVÝ OLEJ */}
-                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">Motorový olej</span>
-                      <span className="text-xs text-zinc-500">
-                        Interval {formatKm(activeCar.oil.intervalKm)} / {activeCar.oil.intervalMonths} měs.
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {activeCar.specs.oilSpec && (
-                        <span className="text-[11px] font-mono bg-[#2C2C2E] text-zinc-300 px-2.5 py-1 rounded-lg">
-                          {activeCar.specs.oilSpec}
+                {vehicleCfg.hasOil && (
+                  <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">Motorový olej</span>
+                        <span className="text-xs text-zinc-500 block mt-0.5">
+                          Interval {formatCounter(activeCar.oil.intervalKm, vehicleCfg.unit)} / {activeCar.oil.intervalMonths} měs.
                         </span>
-                      )}
+                      </div>
                       {oilStatus.configured && (
                         <button
                           type="button"
                           onClick={() => openOilModal('edit')}
                           title="Opravit poslední stav výměny"
-                          className="text-xs text-zinc-400 active:text-white px-2.5 py-1.5 rounded-lg bg-[#2C2C2E]"
+                          className="text-xs text-zinc-400 active:text-white px-2.5 py-1.5 rounded-lg bg-[#2C2C2E] shrink-0"
                         >
                           ✏️
                         </button>
                       )}
                     </div>
+
+                    {activeCar.specs.oilSpec && (
+                      <div className="text-xs font-mono bg-[#2C2C2E] text-zinc-200 px-3 py-2 rounded-xl wrap-anywhere leading-relaxed">
+                        {activeCar.specs.oilSpec}
+                      </div>
+                    )}
+
+                    {!oilStatus.configured ? (
+                      <p className="text-xs text-zinc-400">Zatím není zapsaná poslední výměna oleje.</p>
+                    ) : (
+                      <div className="space-y-3">
+                        {oilStatus.kmRemaining !== null && (
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between gap-2 text-xs flex-wrap">
+                              <span className="text-zinc-400">{vehicleCfg.unit === 'Mth' ? 'Podle motohodin' : 'Podle nájezdu'}</span>
+                              <span className={`font-bold ${oilStatus.kmRemaining <= 0 ? 'text-[#FF453A]' : oilStatus.kmRemaining <= oilWarnThreshold ? 'text-[#FF9F0A]' : 'text-zinc-200'}`}>
+                                {oilStatus.kmRemaining >= 0
+                                  ? `Zbývá ${formatCounter(oilStatus.kmRemaining, vehicleCfg.unit)}`
+                                  : `Přetaženo o ${formatCounter(Math.abs(oilStatus.kmRemaining), vehicleCfg.unit)}`}
+                              </span>
+                            </div>
+                            <div className="w-full h-2.5 bg-[#2C2C2E] rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  oilStatus.kmRemaining <= 0 ? 'bg-[#FF453A]' : oilStatus.kmRemaining <= oilWarnThreshold ? 'bg-[#FF9F0A]' : 'bg-[#0A84FF]'
+                                }`}
+                                style={{ width: `${oilStatus.kmRatio}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {oilStatus.daysRemaining !== null && (
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between gap-2 text-xs flex-wrap">
+                              <span className="text-zinc-400">Podle času (do {formatDateCZ(oilStatus.dueDateISO)})</span>
+                              <span className={`font-bold ${oilStatus.daysRemaining < 0 ? 'text-[#FF453A]' : oilStatus.daysRemaining <= 30 ? 'text-[#FF9F0A]' : 'text-zinc-200'}`}>
+                                {oilStatus.daysRemaining >= 0 ? `Zbývá ${oilStatus.daysRemaining} dní` : `Po limitu ${Math.abs(oilStatus.daysRemaining)} dní`}
+                              </span>
+                            </div>
+                            <div className="w-full h-2.5 bg-[#2C2C2E] rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  oilStatus.daysRemaining < 0 ? 'bg-[#FF453A]' : oilStatus.daysRemaining <= 30 ? 'bg-[#FF9F0A]' : 'bg-[#30D158]'
+                                }`}
+                                style={{ width: `${oilStatus.timeRatio}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => openOilModal('new')}
+                      className="w-full py-3 rounded-2xl bg-[#0A84FF]/15 border border-[#0A84FF]/35 text-[#0A84FF] font-bold text-xs active:bg-[#0A84FF]/25 min-h-[44px]"
+                    >
+                      🛢️ Zapsat výměnu oleje
+                    </button>
                   </div>
+                )}
 
-                  {!oilStatus.configured ? (
-                    <p className="text-xs text-zinc-400">Zatím není zapsaná poslední výměna oleje.</p>
-                  ) : (
-                    <div className="space-y-3">
-                      {oilStatus.kmRemaining !== null && (
-                        <div className="space-y-1.5">
-                          <div className="flex justify-between text-xs">
-                            <span className="text-zinc-400">Podle nájezdu</span>
-                            <span className={`font-bold ${oilStatus.kmRemaining <= 0 ? 'text-[#FF453A]' : oilStatus.kmRemaining <= 1500 ? 'text-[#FF9F0A]' : 'text-zinc-200'}`}>
-                              {oilStatus.kmRemaining >= 0 ? `Zbývá ${formatKm(oilStatus.kmRemaining)}` : `Přetaženo o ${formatKm(Math.abs(oilStatus.kmRemaining))}`}
-                            </span>
-                          </div>
-                          <div className="w-full h-2.5 bg-[#2C2C2E] rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full transition-all ${
-                                oilStatus.kmRemaining <= 0 ? 'bg-[#FF453A]' : oilStatus.kmRemaining <= 1500 ? 'bg-[#FF9F0A]' : 'bg-[#0A84FF]'
-                              }`}
-                              style={{ width: `${oilStatus.kmRatio}%` }}
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {oilStatus.daysRemaining !== null && (
-                        <div className="space-y-1.5">
-                          <div className="flex justify-between text-xs">
-                            <span className="text-zinc-400">Podle času (do {formatDateCZ(oilStatus.dueDateISO)})</span>
-                            <span className={`font-bold ${oilStatus.daysRemaining < 0 ? 'text-[#FF453A]' : oilStatus.daysRemaining <= 30 ? 'text-[#FF9F0A]' : 'text-zinc-200'}`}>
-                              {oilStatus.daysRemaining >= 0 ? `Zbývá ${oilStatus.daysRemaining} dní` : `Po limitu ${Math.abs(oilStatus.daysRemaining)} dní`}
-                            </span>
-                          </div>
-                          <div className="w-full h-2.5 bg-[#2C2C2E] rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full transition-all ${
-                                oilStatus.daysRemaining < 0 ? 'bg-[#FF453A]' : oilStatus.daysRemaining <= 30 ? 'bg-[#FF9F0A]' : 'bg-[#30D158]'
-                              }`}
-                              style={{ width: `${oilStatus.timeRatio}%` }}
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => openOilModal('new')}
-                    className="w-full py-3 rounded-2xl bg-[#0A84FF]/15 border border-[#0A84FF]/35 text-[#0A84FF] font-bold text-xs active:bg-[#0A84FF]/25 min-h-[44px]"
-                  >
-                    🛢️ Zapsat výměnu oleje
-                  </button>
-                </div>
-
-                {/* PRÁVĚ OBUTO (SE SEZÓNNÍM HLÍDÁNÍM PODLE DATA) & NEJBLIŽŠÍ TERMÍN */}
-                <div className="grid grid-cols-1 gap-4">
+                {vehicleCfg.tireMode === 'seasonal' && (
                   <div
                     className={`bg-[#1C1C1E] border rounded-3xl p-4 space-y-3 ${
                       tireSeasonAdvice.level === 'red'
@@ -1456,7 +1833,7 @@
                         : 'border-zinc-800/90'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Právě obuto</span>
                       {tireSeasonAdvice.badge && (
                         <span
@@ -1475,7 +1852,7 @@
                     </div>
 
                     <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-lg">{activeCar.activeTireSeason === 'summer' ? '☀️' : '❄️'}</span>
                           <span className="font-bold text-base">
@@ -1487,11 +1864,11 @@
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-zinc-400 mt-0.5 truncate">
-                          {activeTireObj.brand || activeTireObj.size
-                            ? `${activeTireObj.brand || ''} ${activeTireObj.size ? `• ${activeTireObj.size}` : ''}`.trim()
-                            : 'Detaily sady vyplníte v záložce Auto'}
-                        </p>
+                        {activeTireSummaryLine && (
+                          <p className="text-xs text-zinc-400 mt-1 wrap-anywhere leading-relaxed">
+                            {activeTireSummaryLine}
+                          </p>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -1508,7 +1885,7 @@
 
                     {tireSeasonAdvice.hint && (
                       <div
-                        className={`text-xs pt-2 border-t border-zinc-800/80 ${
+                        className={`text-xs pt-2 border-t border-zinc-800/80 wrap-anywhere ${
                           tireSeasonAdvice.level === 'red'
                             ? 'text-[#FF453A] font-medium'
                             : tireSeasonAdvice.level === 'orange'
@@ -1520,13 +1897,32 @@
                       </div>
                     )}
                   </div>
+                )}
 
+                {activeCar.type === 'trailer' && (activeCar.specs.trailerSpec || activeCar.specs.tirePressure || activeCar.tires.single.size) && (
+                  <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">Parametry vozíku</span>
+                    <div className="space-y-1.5 text-xs text-zinc-300">
+                      {activeCar.specs.trailerSpec && (
+                        <div className="wrap-anywhere"><span className="text-zinc-500">Zásuvka / Nosnost:</span> <span className="font-semibold text-white">{activeCar.specs.trailerSpec}</span></div>
+                      )}
+                      {activeCar.specs.tirePressure && (
+                        <div className="wrap-anywhere"><span className="text-zinc-500">Tlak v pneu:</span> <span className="font-semibold text-white">{activeCar.specs.tirePressure}</span></div>
+                      )}
+                      {activeCar.tires.single.size && (
+                        <div className="wrap-anywhere"><span className="text-zinc-500">Rozměr pneu:</span> <span className="font-mono text-white">{activeCar.tires.single.size}</span></div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {vehicleCfg.hasDeadlines && (
                   <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">Nejbližší termín</span>
                       {nearestDeadline ? (
                         <>
-                          <div className="font-bold text-base mt-1 truncate">{nearestDeadline.title}</div>
+                          <div className="font-bold text-base mt-1 wrap-anywhere leading-snug">{nearestDeadline.title}</div>
                           <div className="text-xs text-zinc-400 mt-0.5">{formatDateCZ(nearestDeadline.date)}</div>
                         </>
                       ) : (
@@ -1551,356 +1947,572 @@
                       </div>
                     )}
                   </div>
-                </div>
+                )}
+
+                {activeCar.plannedTasks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('service')}
+                    className="w-full bg-[#1C1C1E] border border-zinc-800/90 active:bg-[#2C2C2E] rounded-3xl p-4 flex items-center justify-between gap-3 text-left"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">Čeká mě v plánu</span>
+                      <span className="font-bold text-sm mt-1 block wrap-anywhere text-white">
+                        {activeCar.plannedTasks[0].title}
+                      </span>
+                      {activeCar.plannedTasks.length > 1 && (
+                        <span className="text-xs text-zinc-400 block mt-0.5">
+                          + {activeCar.plannedTasks.length - 1} další v Servisním deníku
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[#0A84FF] text-xs font-bold shrink-0">Otevřít →</span>
+                  </button>
+                )}
               </div>
             )}
 
-            {/* ZÁLOŽKA 2: AUTO & DOKLADY */}
+            {/* ZÁLOŽKA 2: VOZIDLO & DOKLADY (ROLOVACÍ BUBLINY) */}
             {tab === 'car' && (
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {/* 1. TECHNICKÝ TAHÁK */}
-                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Technický tahák</h2>
-                    <button
-                      type="button"
-                      onClick={openSpecsModal}
-                      className="text-xs font-bold text-[#0A84FF] px-3 py-2 -mr-2 rounded-xl active:bg-[#2C2C2E] min-h-[40px]"
-                    >
-                      Upravit
-                    </button>
-                  </div>
+                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('specs')}
+                    className="w-full px-4 py-4 flex items-center justify-between gap-3 text-left active:bg-[#2C2C2E]/60 min-h-[56px]"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span className="text-base shrink-0">📋</span>
+                      <span className="text-sm font-bold text-white wrap-anywhere">Technický tahák</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {activeCar.specs.spz && !openSections.specs && (
+                        <span className="text-[11px] font-mono text-zinc-400 bg-[#2C2C2E] px-2 py-0.5 rounded-md">
+                          {activeCar.specs.spz}
+                        </span>
+                      )}
+                      <span className={`text-zinc-400 text-xs transition-transform duration-200 ${openSections.specs ? 'rotate-180' : ''}`}>▾</span>
+                    </div>
+                  </button>
 
-                  <div className="bg-[#2C2C2E] p-3 rounded-2xl flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[11px] text-zinc-400 block">VIN kód</span>
-                      <span className="font-mono text-sm font-bold tracking-wide block truncate">
-                        {activeCar.specs.vin || 'Nevyplněno'}
-                      </span>
-                    </div>
-                    {activeCar.specs.vin && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const ok = await copyTextToClipboard(activeCar.specs.vin);
-                          showToast(ok ? '📋 VIN zkopírován do schránky' : 'Nelze zkopírovat');
-                        }}
-                        className="shrink-0 bg-black/50 active:bg-black text-[#0A84FF] text-xs font-bold px-3 py-2.5 rounded-xl min-h-[40px]"
-                      >
-                        Kopírovat
-                      </button>
-                    )}
-                  </div>
+                  {openSections.specs && (
+                    <div className="px-4 pb-4 pt-1 border-t border-zinc-800/80 space-y-3">
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={openSpecsModal}
+                          className="text-xs font-bold text-[#0A84FF] px-3 py-1.5 rounded-xl bg-[#0A84FF]/10 active:bg-[#0A84FF]/20 min-h-[36px]"
+                        >
+                          ✏️ Upravit údaje
+                        </button>
+                      </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="bg-[#2C2C2E]/70 p-3 rounded-2xl">
-                      <span className="text-zinc-400 block text-[11px]">SPZ</span>
-                      <span className="font-bold font-mono text-sm mt-0.5 block">{activeCar.specs.spz || '—'}</span>
-                    </div>
-                    <div className="bg-[#2C2C2E]/70 p-3 rounded-2xl">
-                      <span className="text-zinc-400 block text-[11px]">Specifikace oleje</span>
-                      <span className="font-bold text-sm mt-0.5 block truncate">{activeCar.specs.oilSpec || '—'}</span>
-                    </div>
-                    <div className="bg-[#2C2C2E]/70 p-3 rounded-2xl">
-                      <span className="text-zinc-400 block text-[11px]">Tlak v pneu</span>
-                      <span className="font-bold text-sm mt-0.5 block truncate">{activeCar.specs.tirePressure || '—'}</span>
-                    </div>
-                    <div className="bg-[#2C2C2E]/70 p-3 rounded-2xl">
-                      <span className="text-zinc-400 block text-[11px]">Rozměr stěračů</span>
-                      <span className="font-bold text-sm mt-0.5 block truncate">{activeCar.specs.wipers || '—'}</span>
-                    </div>
-                  </div>
-
-                  <div className="bg-[#2C2C2E] p-3 rounded-2xl flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[11px] text-zinc-400 block">Asistenční služba</span>
-                      <span className="font-bold text-sm block truncate">
-                        {activeCar.specs.assistName || activeCar.specs.assistPhone
-                          ? `${activeCar.specs.assistName || 'Asistence'} ${activeCar.specs.assistPhone ? `(${activeCar.specs.assistPhone})` : ''}`
-                          : 'Nevyplněno'}
-                      </span>
-                    </div>
-                    {activeCar.specs.assistPhone && (
-                      <a
-                        href={`tel:${activeCar.specs.assistPhone.replace(/\s+/g, '')}`}
-                        className="shrink-0 bg-[#30D158] active:opacity-85 text-black font-extrabold text-xs px-4 py-2.5 rounded-xl min-h-[40px] flex items-center gap-1"
-                      >
-                        <span>📞</span>
-                        <span>Volat</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. SPOTŘEBNÍ DÍLY A KÓDY */}
-                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Spotřební díly a kódy</h2>
-                      <p className="text-[11px] text-zinc-500">Uložené filtry, olej a díly pro příští nákup</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={openAddPart}
-                      className="text-xs font-bold text-[#0A84FF] px-3 py-2 -mr-2 rounded-xl active:bg-[#2C2C2E] min-h-[40px]"
-                    >
-                      + Přidat díl
-                    </button>
-                  </div>
-
-                  {activeCar.parts.length === 0 ? (
-                    <p className="text-xs text-zinc-500 py-2">Zatím nemáte uložené žádné díly.</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {activeCar.parts.map(part => (
-                        <div key={part.id} className="bg-[#2C2C2E] p-3 rounded-2xl flex items-center justify-between gap-2">
+                      <div className="bg-[#2C2C2E] p-3 rounded-2xl flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[11px] text-zinc-400 block">{vehicleCfg.vinLabel}</span>
+                          <span className="font-mono text-sm font-bold tracking-wide block break-all mt-0.5">
+                            {activeCar.specs.vin || 'Nevyplněno'}
+                          </span>
+                        </div>
+                        {activeCar.specs.vin && (
                           <button
                             type="button"
-                            onClick={() => openEditPart(part)}
-                            className="text-left flex-1 min-w-0 py-0.5"
+                            onClick={async () => {
+                              const ok = await copyTextToClipboard(activeCar.specs.vin);
+                              showToast(ok ? '📋 Zkopírováno do schránky' : 'Nelze zkopírovat');
+                            }}
+                            className="shrink-0 bg-black/50 active:bg-black text-[#0A84FF] text-xs font-bold px-3 py-2 rounded-xl min-h-[38px]"
                           >
-                            <span className="text-[11px] text-zinc-400 block">{part.category}</span>
-                            <span className={`text-sm font-bold block truncate ${part.code ? 'text-white font-mono' : 'text-zinc-500 italic font-sans font-normal'}`}>
-                              {part.code || 'Klepněte pro doplnění kódu / značky'}
-                            </span>
-                            {part.note && <span className="text-[11px] text-zinc-400 block truncate mt-0.5">{part.note}</span>}
+                            Kopírovat
                           </button>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {part.code && (
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const ok = await copyTextToClipboard(part.code);
-                                  showToast(ok ? `📋 Zkopírováno: ${part.code}` : 'Nelze zkopírovat');
-                                }}
-                                className="bg-black/50 active:bg-black text-[#0A84FF] text-xs font-bold px-3 py-2 rounded-xl min-h-[40px]"
-                              >
-                                Kopírovat
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => openEditPart(part)}
-                              aria-label="Upravit díl"
-                              className="text-zinc-400 active:text-white px-2.5 py-2 min-h-[40px]"
-                            >
-                              ✏️
-                            </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 text-xs">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="bg-[#2C2C2E]/70 p-3 rounded-2xl min-w-0">
+                            <span className="text-zinc-400 block text-[11px]">{vehicleCfg.spzLabel}</span>
+                            <span className="font-bold font-mono text-sm mt-0.5 block wrap-anywhere">{activeCar.specs.spz || '—'}</span>
+                          </div>
+                          <div className="bg-[#2C2C2E]/70 p-3 rounded-2xl min-w-0">
+                            <span className="text-zinc-400 block text-[11px]">{activeCar.type === 'machine' ? 'Tlak v pneu / Pozn.' : 'Tlak v pneu'}</span>
+                            <span className="font-bold text-sm mt-0.5 block wrap-anywhere">{activeCar.specs.tirePressure || '—'}</span>
                           </div>
                         </div>
-                      ))}
+
+                        {vehicleCfg.hasOil && (
+                          <div className="bg-[#2C2C2E]/70 p-3 rounded-2xl min-w-0">
+                            <span className="text-zinc-400 block text-[11px]">Specifikace a náplň oleje</span>
+                            <span className="font-bold text-sm mt-0.5 block wrap-anywhere leading-snug">{activeCar.specs.oilSpec || '—'}</span>
+                          </div>
+                        )}
+
+                        {vehicleCfg.extraSpecKey && (
+                          <div className="bg-[#2C2C2E]/70 p-3 rounded-2xl min-w-0">
+                            <span className="text-zinc-400 block text-[11px]">{vehicleCfg.extraSpecLabel}</span>
+                            <span className="font-bold text-sm mt-0.5 block wrap-anywhere leading-snug">
+                              {activeCar.specs[vehicleCfg.extraSpecKey] || '—'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {vehicleCfg.hasAssist && (
+                        <div className="bg-[#2C2C2E] p-3 rounded-2xl flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <span className="text-[11px] text-zinc-400 block">Asistenční služba</span>
+                            <span className="font-bold text-sm block wrap-anywhere mt-0.5 leading-snug">
+                              {activeCar.specs.assistName || activeCar.specs.assistPhone
+                                ? `${activeCar.specs.assistName || 'Asistence'} ${activeCar.specs.assistPhone ? `(${activeCar.specs.assistPhone})` : ''}`
+                                : 'Nevyplněno'}
+                            </span>
+                          </div>
+                          {activeCar.specs.assistPhone && (
+                            <a
+                              href={`tel:${activeCar.specs.assistPhone.replace(/\s+/g, '')}`}
+                              className="shrink-0 bg-[#30D158] active:opacity-85 text-black font-extrabold text-xs px-4 py-2.5 rounded-xl min-h-[40px] flex items-center gap-1"
+                            >
+                              <span>📞</span>
+                              <span>Volat</span>
+                            </a>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
 
-                {/* 3. SADY PNEUMATIK */}
-                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Sady pneumatik</h2>
-                    <button
-                      type="button"
-                      onClick={handleSwapTires}
-                      className="text-xs font-bold text-[#0A84FF] px-3 py-1.5 -mr-2 rounded-xl active:bg-[#2C2C2E]"
-                    >
-                      Přezout Léto/Zima
-                    </button>
-                  </div>
-                  {['summer', 'winter'].map(season => {
-                    const t = activeCar.tires[season];
-                    const yr = parseDotYear(t.dot);
-                    const age = yr ? currentYear - yr : null;
-                    const isMounted = activeCar.activeTireSeason === season;
-                    return (
-                      <div
-                        key={season}
-                        onClick={() => openTireModal(season)}
-                        className={`p-3.5 rounded-2xl border cursor-pointer active:opacity-90 ${
-                          isMounted ? 'bg-[#2C2C2E] border-[#0A84FF]/50' : 'bg-[#2C2C2E]/60 border-transparent'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span>{season === 'summer' ? '☀️' : '❄️'}</span>
-                            <span className="font-bold text-sm">{season === 'summer' ? 'Letní sada' : 'Zimní sada'}</span>
-                            {isMounted && (
-                              <span className="text-[10px] font-bold uppercase bg-[#0A84FF]/20 text-[#0A84FF] px-2 py-0.5 rounded-md">
-                                Obuto
-                              </span>
-                            )}
-                            {isMounted && tireSeasonAdvice.level !== 'green' && tireSeasonAdvice.badge && (
-                              <span
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                                  tireSeasonAdvice.level === 'red'
-                                    ? 'bg-[#FF453A]/20 text-[#FF453A]'
-                                    : 'bg-[#FF9F0A]/20 text-[#FF9F0A]'
-                                }`}
-                              >
-                                {tireSeasonAdvice.badge}
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-xs text-[#0A84FF] font-semibold">Upravit</span>
-                        </div>
-                        <div className="mt-2 text-xs text-zinc-300 space-y-0.5">
-                          <div><span className="text-zinc-500">Model:</span> {t.brand || '—'}</div>
-                          <div><span className="text-zinc-500">Rozměr:</span> <span className="font-mono">{t.size || '—'}</span></div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span><span className="text-zinc-500">DOT / Rok:</span> <span className="font-mono">{t.dot || '—'}</span></span>
-                            {age !== null && age >= 5 && (
-                              <span className="text-[11px] bg-[#FF9F0A]/20 text-[#FF9F0A] font-bold px-2 py-0.5 rounded-md">
-                                ⚠️ Stáří {age} let
-                              </span>
-                            )}
-                          </div>
-                          {t.note && <div className="text-zinc-400 italic pt-0.5">{t.note}</div>}
-                        </div>
+                {/* 2. SPOTŘEBNÍ DÍLY A KÓDY */}
+                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('parts')}
+                    className="w-full px-4 py-4 flex items-center justify-between gap-3 text-left active:bg-[#2C2C2E]/60 min-h-[56px]"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span className="text-base shrink-0">🧩</span>
+                      <span className="text-sm font-bold text-white wrap-anywhere">Spotřební díly a kódy</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {filledPartsCount > 0 && !openSections.parts && (
+                        <span className="text-[11px] text-zinc-400 bg-[#2C2C2E] px-2 py-0.5 rounded-md">
+                          {filledPartsCount} uložené
+                        </span>
+                      )}
+                      <span className={`text-zinc-400 text-xs transition-transform duration-200 ${openSections.parts ? 'rotate-180' : ''}`}>▾</span>
+                    </div>
+                  </button>
+
+                  {openSections.parts && (
+                    <div className="px-4 pb-4 pt-1 border-t border-zinc-800/80 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-zinc-400">Uložené kódy pro rychlý příští nákup</p>
+                        <button
+                          type="button"
+                          onClick={openAddPart}
+                          className="text-xs font-bold text-[#0A84FF] px-3 py-1.5 rounded-xl bg-[#0A84FF]/10 active:bg-[#0A84FF]/20 min-h-[36px] shrink-0"
+                        >
+                          + Přidat díl
+                        </button>
                       </div>
-                    );
-                  })}
+
+                      {activeCar.parts.length === 0 ? (
+                        <p className="text-xs text-zinc-500 py-2">Zatím nemáte uložené žádné díly.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {activeCar.parts.map(part => (
+                            <div key={part.id} className="bg-[#2C2C2E] p-3 rounded-2xl flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openEditPart(part)}
+                                className="text-left flex-1 min-w-0 py-0.5"
+                              >
+                                <span className="text-[11px] text-zinc-400 block wrap-anywhere">{part.category}</span>
+                                <span className={`text-sm font-bold block wrap-anywhere leading-snug mt-0.5 ${part.code ? 'text-white font-mono' : 'text-zinc-500 italic font-sans font-normal'}`}>
+                                  {part.code || 'Klepněte pro doplnění kódu / značky'}
+                                </span>
+                                {part.note && (
+                                  <span className="text-[11px] text-zinc-300 block wrap-anywhere mt-1 leading-relaxed">
+                                    {part.note}
+                                  </span>
+                                )}
+                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {part.code && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const ok = await copyTextToClipboard(part.code);
+                                      showToast(ok ? `📋 Zkopírováno: ${part.code}` : 'Nelze zkopírovat');
+                                    }}
+                                    className="bg-black/50 active:bg-black text-[#0A84FF] text-xs font-bold px-3 py-2 rounded-xl min-h-[38px]"
+                                  >
+                                    Kopírovat
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditPart(part)}
+                                  aria-label="Upravit díl"
+                                  className="text-zinc-400 active:text-white px-2 py-2 min-h-[38px]"
+                                >
+                                  ✏️
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {/* 4. ADMINISTRATIVA A TERMÍNY */}
-                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Administrativa a termíny</h2>
+                {/* 3. PNEUMATIKY A SCHVÁLENÁ KOLA */}
+                {vehicleCfg.tireMode !== 'none' && (
+                  <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl overflow-hidden">
                     <button
                       type="button"
-                      onClick={openAddDeadline}
-                      className="text-xs font-bold text-[#0A84FF] px-3 py-2 -mr-2 rounded-xl active:bg-[#2C2C2E] min-h-[40px]"
+                      onClick={() => toggleSection('tires')}
+                      className="w-full px-4 py-4 flex items-center justify-between gap-3 text-left active:bg-[#2C2C2E]/60 min-h-[56px]"
                     >
-                      + Přidat
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span className="text-base shrink-0">🛞</span>
+                        <span className="text-sm font-bold text-white wrap-anywhere">Pneumatiky a kola</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {renderStatusDot(tiresAlertLevel)}
+                        {vehicleCfg.tireMode === 'seasonal' && !openSections.tires && (
+                          <span className="text-[11px] text-zinc-400 bg-[#2C2C2E] px-2 py-0.5 rounded-md">
+                            {activeCar.activeTireSeason === 'summer' ? '☀️ Letní' : '❄️ Zimní'}
+                          </span>
+                        )}
+                        <span className={`text-zinc-400 text-xs transition-transform duration-200 ${openSections.tires ? 'rotate-180' : ''}`}>▾</span>
+                      </div>
                     </button>
-                  </div>
 
-                  <div className="space-y-2.5">
-                    {deadlinesWithDays.map(item => (
-                      <div key={item.id} className="bg-[#2C2C2E] p-3 rounded-2xl space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openEditDeadline(item)}
-                            className="text-left flex-1 min-w-0"
-                          >
-                            <span className="font-bold text-sm block truncate">{item.title}</span>
-                            <span className="text-xs text-zinc-400 block mt-0.5">
-                              {item.date ? `Platnost do: ${formatDateCZ(item.date)}` : 'Klepněte pro nastavení data'}
-                            </span>
-                            {item.note && <span className="text-[11px] text-zinc-400 block mt-0.5">{item.note}</span>}
-                          </button>
-
-                          {item.daysLeft !== null && (
-                            <span
-                              className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                                item.daysLeft < 0
-                                  ? 'bg-[#FF453A]/20 text-[#FF453A]'
-                                  : item.daysLeft <= 30
-                                  ? 'bg-[#FF9F0A]/20 text-[#FF9F0A]'
-                                  : 'bg-[#30D158]/15 text-[#30D158]'
-                              }`}
-                            >
-                              {item.daysLeft < 0 ? `Po termínu ${Math.abs(item.daysLeft)} d.` : `${item.daysLeft} dní`}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-end gap-2 pt-1 border-t border-zinc-700/50">
-                          <button
-                            type="button"
-                            onClick={() => openEditDeadline(item)}
-                            className="text-xs text-zinc-300 font-semibold px-3 py-2 rounded-xl bg-black/30 active:bg-black/60 min-h-[40px]"
-                          >
-                            Nastavit datum
-                          </button>
-                          {item.date && (
+                    {openSections.tires && (
+                      <div className="px-4 pb-4 pt-1 border-t border-zinc-800/80 space-y-3">
+                        {vehicleCfg.tireMode === 'seasonal' && (
+                          <div className="flex justify-end">
                             <button
                               type="button"
-                              onClick={() => {
-                                exportToAppleCalendar(activeCar.name, item.title, item.date, item.note);
-                                showToast('📅 Otevírám Apple Kalendář');
-                              }}
-                              className="text-xs text-[#0A84FF] font-bold px-3 py-2 rounded-xl bg-[#0A84FF]/15 active:bg-[#0A84FF]/25 min-h-[40px] flex items-center gap-1"
+                              onClick={handleSwapTires}
+                              className="text-xs font-bold text-[#0A84FF] px-3 py-1.5 rounded-xl bg-[#0A84FF]/10 active:bg-[#0A84FF]/20 min-h-[36px]"
                             >
-                              <span>📅</span>
-                              <span>Kalendář</span>
+                              🔄 Přezout Léto / Zima
                             </button>
-                          )}
-                        </div>
+                          </div>
+                        )}
+
+                        {activeTireSlots.map(slot => {
+                          const t = activeCar.tires[slot.key] || { brand: '', size: '', dot: '', note: '' };
+                          const yr = parseDotYear(t.dot);
+                          const age = yr ? currentYear - yr : null;
+                          const isMounted = vehicleCfg.tireMode === 'seasonal' ? activeCar.activeTireSeason === slot.key : true;
+                          const hasAnyDetail = Boolean(t.brand || t.size || t.dot || t.note);
+
+                          return (
+                            <div
+                              key={slot.key}
+                              onClick={() => openTireModal(slot.key)}
+                              className={`p-3.5 rounded-2xl border cursor-pointer active:opacity-90 ${
+                                vehicleCfg.tireMode === 'seasonal' && isMounted
+                                  ? 'bg-[#2C2C2E] border-[#0A84FF]/50'
+                                  : 'bg-[#2C2C2E]/70 border-transparent'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                  <span>{slot.icon}</span>
+                                  <span className="font-bold text-sm wrap-anywhere">{slot.label}</span>
+                                  {vehicleCfg.tireMode === 'seasonal' && isMounted && (
+                                    <span className="text-[10px] font-bold uppercase bg-[#0A84FF]/20 text-[#0A84FF] px-2 py-0.5 rounded-md">
+                                      Obuto
+                                    </span>
+                                  )}
+                                  {vehicleCfg.tireMode === 'seasonal' && isMounted && tireSeasonAdvice.level !== 'green' && tireSeasonAdvice.badge && (
+                                    <span
+                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                                        tireSeasonAdvice.level === 'red'
+                                          ? 'bg-[#FF453A]/20 text-[#FF453A]'
+                                          : 'bg-[#FF9F0A]/20 text-[#FF9F0A]'
+                                      }`}
+                                    >
+                                      {tireSeasonAdvice.badge}
+                                    </span>
+                                  )}
+                                  {age !== null && age >= 5 && (
+                                    <span className="text-[10px] bg-[#FF9F0A]/20 text-[#FF9F0A] font-bold px-2 py-0.5 rounded-md">
+                                      ⚠️ Stáří {age} let
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-xs text-[#0A84FF] font-semibold shrink-0">
+                                  {hasAnyDetail ? 'Upravit' : '+ Doplnit'}
+                                </span>
+                              </div>
+
+                              {hasAnyDetail && (
+                                <div className="mt-2.5 pt-2 border-t border-zinc-700/40 text-xs text-zinc-200 space-y-1">
+                                  {t.brand && (
+                                    <div className="wrap-anywhere">
+                                      <span className="text-zinc-400">Model: </span>
+                                      <span className="font-semibold">{t.brand}</span>
+                                    </div>
+                                  )}
+                                  {t.size && (
+                                    <div className="wrap-anywhere">
+                                      <span className="text-zinc-400">Rozměr: </span>
+                                      <span className="font-mono font-semibold">{t.size}</span>
+                                    </div>
+                                  )}
+                                  {t.dot && (
+                                    <div className="wrap-anywhere">
+                                      <span className="text-zinc-400">DOT / Rok: </span>
+                                      <span className="font-mono">{t.dot}</span>
+                                    </div>
+                                  )}
+                                  {t.note && (
+                                    <div className="text-zinc-300 italic wrap-anywhere whitespace-pre-wrap pt-0.5">
+                                      {t.note}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {vehicleCfg.hasApprovedWheels && (
+                          <div
+                            onClick={openWheelsModal}
+                            className="bg-[#2C2C2E]/70 p-3.5 rounded-2xl cursor-pointer active:opacity-90 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-xs uppercase tracking-wider text-zinc-300 wrap-anywhere">
+                                📄 Schválená kola a pneu (z TP)
+                              </span>
+                              <span className="text-xs text-[#0A84FF] font-semibold shrink-0">
+                                {activeCar.tires.approvedWheels ? 'Upravit' : '+ Zapsat'}
+                              </span>
+                            </div>
+                            {activeCar.tires.approvedWheels ? (
+                              <p className="text-xs font-mono text-zinc-200 whitespace-pre-wrap wrap-anywhere leading-relaxed pt-1">
+                                {activeCar.tires.approvedWheels}
+                              </p>
+                            ) : (
+                              <p className="text-xs text-zinc-500">
+                                Klepněte pro uložení povolených rozměrů ráfků a pneumatik z velkého techničáku.
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    ))}
+                    )}
                   </div>
-                </div>
+                )}
+
+                {/* 4. ADMINISTRATIVA A TERMÍNY */}
+                {vehicleCfg.hasDeadlines && (
+                  <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => toggleSection('deadlines')}
+                      className="w-full px-4 py-4 flex items-center justify-between gap-3 text-left active:bg-[#2C2C2E]/60 min-h-[56px]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span className="text-base shrink-0">📅</span>
+                        <span className="text-sm font-bold text-white wrap-anywhere">Administrativa a termíny</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {renderStatusDot(deadlinesAlertLevel)}
+                        <span className={`text-zinc-400 text-xs transition-transform duration-200 ${openSections.deadlines ? 'rotate-180' : ''}`}>▾</span>
+                      </div>
+                    </button>
+
+                    {openSections.deadlines && (
+                      <div className="px-4 pb-4 pt-1 border-t border-zinc-800/80 space-y-3">
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={openAddDeadline}
+                            className="text-xs font-bold text-[#0A84FF] px-3 py-1.5 rounded-xl bg-[#0A84FF]/10 active:bg-[#0A84FF]/20 min-h-[36px]"
+                          >
+                            + Přidat termín
+                          </button>
+                        </div>
+
+                        {deadlinesWithDays.length === 0 ? (
+                          <p className="text-xs text-zinc-500 py-2">Zatím nemáte žádné sledované termíny.</p>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {deadlinesWithDays.map(item => (
+                              <div key={item.id} className="bg-[#2C2C2E] p-3 rounded-2xl space-y-2">
+                                <div className="flex items-start justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditDeadline(item)}
+                                    className="text-left flex-1 min-w-0"
+                                  >
+                                    <span className="font-bold text-sm block wrap-anywhere leading-snug">{item.title}</span>
+                                    <span className="text-xs text-zinc-400 block mt-0.5">
+                                      {item.date ? `Platnost do: ${formatDateCZ(item.date)}` : 'Klepněte pro nastavení data'}
+                                    </span>
+                                    {item.note && (
+                                      <span className="text-[11px] text-zinc-300 block mt-1 wrap-anywhere leading-relaxed">
+                                        {item.note}
+                                      </span>
+                                    )}
+                                  </button>
+
+                                  {item.daysLeft !== null && (
+                                    <span
+                                      className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                                        item.daysLeft < 0
+                                          ? 'bg-[#FF453A]/20 text-[#FF453A]'
+                                          : item.daysLeft <= 30
+                                          ? 'bg-[#FF9F0A]/20 text-[#FF9F0A]'
+                                          : 'bg-[#30D158]/15 text-[#30D158]'
+                                      }`}
+                                    >
+                                      {item.daysLeft < 0 ? `Po termínu ${Math.abs(item.daysLeft)} d.` : `${item.daysLeft} dní`}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center justify-end gap-2 pt-1 border-t border-zinc-700/50">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditDeadline(item)}
+                                    className="text-xs text-zinc-300 font-semibold px-3 py-2 rounded-xl bg-black/30 active:bg-black/60 min-h-[38px]"
+                                  >
+                                    Upravit
+                                  </button>
+                                  {item.date && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        exportToAppleCalendar(activeCar.name, item.title, item.date, item.note);
+                                        showToast('📅 Otevírám Apple Kalendář');
+                                      }}
+                                      className="text-xs text-[#0A84FF] font-bold px-3 py-2 rounded-xl bg-[#0A84FF]/15 active:bg-[#0A84FF]/25 min-h-[38px] flex items-center gap-1"
+                                    >
+                                      <span>📅</span>
+                                      <span>Kalendář</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* 5. DLOUHODOBÉ KOMPONENTY */}
-                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3">
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Dlouhodobé komponenty</h2>
-
-                  <div
-                    onClick={() => openComponentModal('battery')}
-                    className="bg-[#2C2C2E] p-3.5 rounded-2xl cursor-pointer active:opacity-90"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-sm">🔋 Autobaterie</span>
-                      <span className="text-xs text-[#0A84FF] font-semibold">Upravit</span>
-                    </div>
-                    <div className="text-xs text-zinc-300 mt-1.5 space-y-0.5">
-                      <div><span className="text-zinc-500">Typ:</span> {activeCar.components.battery.brand || '—'}</div>
-                      <div>
-                        <span className="text-zinc-500">Instalace:</span>{' '}
-                        {activeCar.components.battery.installedDate ? formatDateCZ(activeCar.components.battery.installedDate) : 'Nenastaveno'}
-                        {' '}(životnost ~{activeCar.components.battery.lifeYears || 5} let)
+                {(vehicleCfg.hasBattery || vehicleCfg.hasTiming) && (
+                  <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => toggleSection('components')}
+                      className="w-full px-4 py-4 flex items-center justify-between gap-3 text-left active:bg-[#2C2C2E]/60 min-h-[56px]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span className="text-base shrink-0">🔋</span>
+                        <span className="text-sm font-bold text-white wrap-anywhere">Dlouhodobé komponenty</span>
                       </div>
-                    </div>
-                  </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {renderStatusDot(componentsAlertLevel)}
+                        <span className={`text-zinc-400 text-xs transition-transform duration-200 ${openSections.components ? 'rotate-180' : ''}`}>▾</span>
+                      </div>
+                    </button>
 
-                  <div
-                    onClick={() => openComponentModal('timing')}
-                    className="bg-[#2C2C2E] p-3.5 rounded-2xl cursor-pointer active:opacity-90"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-sm">⚙️ Rozvody motoru</span>
-                      <span className="text-xs text-[#0A84FF] font-semibold">Upravit</span>
-                    </div>
-                    <div className="text-xs text-zinc-300 mt-1.5 space-y-0.5">
-                      {!activeCar.components.timing.hasInterval ? (
-                        <div>Řetěz / bez pevného intervalu výměny</div>
-                      ) : (
-                        <>
-                          <div>
-                            <span className="text-zinc-500">Poslední výměna:</span>{' '}
-                            {activeCar.components.timing.changedDate ? formatDateCZ(activeCar.components.timing.changedDate) : '—'}
-                            {activeCar.components.timing.changedKm ? ` při ${formatKm(activeCar.components.timing.changedKm)}` : ''}
+                    {openSections.components && (
+                      <div className="px-4 pb-4 pt-2 border-t border-zinc-800/80 space-y-3">
+                        {vehicleCfg.hasBattery && (
+                          <div
+                            onClick={() => openComponentModal('battery')}
+                            className="bg-[#2C2C2E] p-3.5 rounded-2xl cursor-pointer active:opacity-90"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-sm">🔋 Baterie</span>
+                              <span className="text-xs text-[#0A84FF] font-semibold shrink-0">Upravit</span>
+                            </div>
+                            <div className="text-xs text-zinc-300 mt-1.5 space-y-1">
+                              {activeCar.components.battery.brand && (
+                                <div className="wrap-anywhere">
+                                  <span className="text-zinc-400">Typ: </span>
+                                  <span className="font-semibold">{activeCar.components.battery.brand}</span>
+                                </div>
+                              )}
+                              <div className="wrap-anywhere">
+                                <span className="text-zinc-400">Instalace: </span>
+                                {activeCar.components.battery.installedDate ? formatDateCZ(activeCar.components.battery.installedDate) : 'Nenastaveno'}
+                                {' '}(životnost ~{activeCar.components.battery.lifeYears || 5} let)
+                              </div>
+                            </div>
                           </div>
-                          <div>
-                            <span className="text-zinc-500">Interval:</span>{' '}
-                            {formatKm(activeCar.components.timing.intervalKm)} / {activeCar.components.timing.intervalYears} let
+                        )}
+
+                        {vehicleCfg.hasTiming && (
+                          <div
+                            onClick={() => openComponentModal('timing')}
+                            className="bg-[#2C2C2E] p-3.5 rounded-2xl cursor-pointer active:opacity-90"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-sm wrap-anywhere">
+                                {vehicleCfg.timingIcon} {vehicleCfg.timingTitle}
+                              </span>
+                              <span className="text-xs text-[#0A84FF] font-semibold shrink-0">Upravit</span>
+                            </div>
+                            <div className="text-xs text-zinc-300 mt-1.5 space-y-1">
+                              {!activeCar.components.timing.hasInterval ? (
+                                <div className="wrap-anywhere">{vehicleCfg.timingNoIntervalText}</div>
+                              ) : (
+                                <>
+                                  <div className="wrap-anywhere">
+                                    <span className="text-zinc-400">Poslední výměna: </span>
+                                    {activeCar.components.timing.changedDate ? formatDateCZ(activeCar.components.timing.changedDate) : '—'}
+                                    {activeCar.components.timing.changedKm ? ` při ${formatCounter(activeCar.components.timing.changedKm, vehicleCfg.unit)}` : ''}
+                                  </div>
+                                  <div className="wrap-anywhere">
+                                    <span className="text-zinc-400">Interval: </span>
+                                    {formatCounter(activeCar.components.timing.intervalKm, vehicleCfg.unit)} / {activeCar.components.timing.intervalYears} let
+                                  </div>
+                                </>
+                              )}
+                              {activeCar.components.timing.note && (
+                                <div className="text-zinc-300 italic wrap-anywhere pt-0.5">{activeCar.components.timing.note}</div>
+                              )}
+                            </div>
                           </div>
-                        </>
-                      )}
-                      {activeCar.components.timing.note && (
-                        <div className="text-zinc-400 italic">{activeCar.components.timing.note}</div>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </div>
+                )}
               </div>
             )}
 
             {/* ZÁLOŽKA 3: SERVISNÍ DENÍK */}
             {tab === 'service' && (
               <div className="space-y-4">
-                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 flex items-center justify-between">
-                  <div>
+                <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="min-w-0">
                     <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">
                       Servisní náklady {currentYear}
                     </span>
-                    <span className="text-2xl font-extrabold font-mono mt-1 block text-white">
+                    <span className="text-2xl font-extrabold font-mono mt-1 block text-white wrap-anywhere">
                       {formatPrice(yearlyCost)}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={openAddHistory}
-                    className="bg-[#0A84FF] active:opacity-85 text-white font-bold text-xs px-4 py-3 rounded-2xl min-h-[44px]"
+                    className="bg-[#0A84FF] active:opacity-85 text-white font-bold text-xs px-4 py-3 rounded-2xl min-h-[44px] shrink-0"
                   >
                     + Zapsat servis
                   </button>
@@ -1908,7 +2520,7 @@
 
                 {/* ČEKÁ MĚ (PLÁN) */}
                 <div className="bg-[#1C1C1E] border border-zinc-800/90 rounded-3xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div>
                       <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Čeká mě (Plán)</h2>
                       <p className="text-[11px] text-zinc-500">Budoucí opravy a údržba</p>
@@ -1916,7 +2528,7 @@
                     <button
                       type="button"
                       onClick={openAddPlan}
-                      className="text-xs font-bold text-[#0A84FF] px-3 py-2 -mr-2 rounded-xl active:bg-[#2C2C2E] min-h-[40px]"
+                      className="text-xs font-bold text-[#0A84FF] px-3 py-2 -mr-2 rounded-xl active:bg-[#2C2C2E] min-h-[40px] shrink-0"
                     >
                       + Do plánu
                     </button>
@@ -1934,17 +2546,23 @@
                               onClick={() => openEditPlan(task)}
                               className="text-left flex-1 min-w-0"
                             >
-                              <span className="font-bold text-sm block">{task.title}</span>
-                              <div className="text-xs text-zinc-400 mt-0.5 flex flex-wrap gap-x-3">
-                                {task.targetKm && <span>Cíl: {formatKm(task.targetKm)}</span>}
+                              <span className="font-bold text-sm block wrap-anywhere leading-snug">{task.title}</span>
+                              <div className="text-xs text-zinc-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                                {vehicleCfg.hasCounter && task.targetKm && (
+                                  <span>Cíl: {formatCounter(task.targetKm, vehicleCfg.unit)}</span>
+                                )}
                                 {task.estimatedCost && <span>Odhad: {formatPrice(task.estimatedCost)}</span>}
                               </div>
-                              {task.note && <span className="text-xs text-zinc-400 italic block mt-1">{task.note}</span>}
+                              {task.note && (
+                                <span className="text-xs text-zinc-300 italic block mt-1 wrap-anywhere whitespace-pre-wrap leading-relaxed">
+                                  {task.note}
+                                </span>
+                              )}
                             </button>
                             <button
                               type="button"
                               onClick={() => openEditPlan(task)}
-                              className="text-zinc-400 px-2.5 py-1.5 min-h-[40px]"
+                              className="text-zinc-400 px-2.5 py-1.5 min-h-[40px] shrink-0"
                             >
                               ✏️
                             </button>
@@ -1952,18 +2570,7 @@
                           <div className="flex justify-end gap-2 pt-1 border-t border-zinc-700/50">
                             <button
                               type="button"
-                              onClick={() =>
-                                setConfirmDialog({
-                                  title: 'Smazat z plánu?',
-                                  text: `Úkol "${task.title}" bude odstraněn bez uložení do archivu.`,
-                                  confirmText: 'Smazat',
-                                  isDanger: true,
-                                  onConfirm: () => {
-                                    updateActiveCar(c => ({ ...c, plannedTasks: c.plannedTasks.filter(t => t.id !== task.id) }));
-                                    setConfirmDialog(null);
-                                  }
-                                })
-                              }
+                              onClick={() => requestDeletePlan(task)}
                               className="text-xs text-zinc-400 font-semibold px-3 py-2 rounded-xl min-h-[40px]"
                             >
                               Smazat
@@ -1998,24 +2605,28 @@
                         <div
                           key={item.id}
                           onClick={() => openEditHistory(item)}
-                          className="bg-[#2C2C2E] p-3.5 rounded-2xl cursor-pointer active:opacity-90 space-y-1"
+                          className="bg-[#2C2C2E] p-3.5 rounded-2xl cursor-pointer active:opacity-90 space-y-1.5"
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <span className="font-bold text-sm">{item.title}</span>
+                            <span className="font-bold text-sm wrap-anywhere leading-snug flex-1 min-w-0">{item.title}</span>
                             <span className="font-mono font-bold text-sm text-[#0A84FF] shrink-0">
                               {item.cost > 0 ? formatPrice(item.cost) : '—'}
                             </span>
                           </div>
-                          <div className="text-xs text-zinc-400 flex items-center gap-2">
+                          <div className="text-xs text-zinc-400 flex items-center gap-2 flex-wrap">
                             <span>{formatDateCZ(item.date)}</span>
-                            {item.km > 0 && (
+                            {vehicleCfg.hasCounter && item.km > 0 && (
                               <>
                                 <span>•</span>
-                                <span className="font-mono">{formatKm(item.km)}</span>
+                                <span className="font-mono">{formatCounter(item.km, vehicleCfg.unit)}</span>
                               </>
                             )}
                           </div>
-                          {item.note && <p className="text-xs text-zinc-300 pt-1">{item.note}</p>}
+                          {item.note && (
+                            <p className="text-xs text-zinc-300 pt-0.5 wrap-anywhere whitespace-pre-wrap leading-relaxed">
+                              {item.note}
+                            </p>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -2047,8 +2658,8 @@
                   tab === 'car' ? 'text-[#0A84FF]' : 'text-zinc-500'
                 }`}
               >
-                <span className="text-xl leading-none">🚘</span>
-                <span>Auto & Doklady</span>
+                <span className="text-xl leading-none">{vehicleCfg.icon}</span>
+                <span>{vehicleCfg.tabLabel}</span>
               </button>
               <button
                 type="button"
@@ -2066,69 +2677,114 @@
           {/* MODÁL: GARÁŽ */}
           {garageModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[85vh] flex flex-col modal-sheet">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] flex flex-col modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <h3 className="font-bold text-base">Moje garáž</h3>
-                  <button type="button" onClick={() => { setGarageModal(false); setEditingCarId(null); }} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGarageModal(false);
+                      setEditingCarId(null);
+                    }}
+                    className="text-zinc-400 p-2 text-lg font-bold"
+                  >
+                    ✕
+                  </button>
                 </div>
 
                 <div className="overflow-y-auto space-y-2 pr-1">
                   {garage.cars.map(car => {
                     const isActive = car.id === garage.activeCarId;
                     const isEditing = editingCarId === car.id;
+                    const cfg = getVehicleConfig(car.type);
                     return (
                       <div
                         key={car.id}
                         className={`p-3 rounded-2xl border ${isActive ? 'bg-[#2C2C2E] border-[#0A84FF]' : 'bg-[#2C2C2E]/60 border-transparent'}`}
                       >
                         {isEditing ? (
-                          <div className="flex items-center gap-2">
+                          <div className="space-y-2.5">
                             <input
                               type="text"
                               value={editingCarName}
                               onChange={e => setEditingCarName(e.target.value)}
-                              className="flex-1 bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none"
+                              className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none"
                             />
-                            <button
-                              type="button"
-                              onClick={() => handleSaveCarRename(car.id)}
-                              className="bg-[#0A84FF] text-white text-xs font-bold px-3 py-2.5 rounded-xl min-h-[40px]"
-                            >
-                              Uložit
-                            </button>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {Object.values(VEHICLE_TYPES).map(vt => (
+                                <button
+                                  key={vt.id}
+                                  type="button"
+                                  onClick={() => setEditingCarType(vt.id)}
+                                  className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border ${
+                                    editingCarType === vt.id
+                                      ? 'bg-[#0A84FF]/20 border-[#0A84FF] text-white'
+                                      : 'bg-black/50 border-zinc-800 text-zinc-400'
+                                  }`}
+                                >
+                                  <span>{vt.icon}</span>
+                                  <span>{vt.label}</span>
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingCarId(null)}
+                                className="bg-zinc-800 text-zinc-300 text-xs font-bold px-3 py-2 rounded-xl min-h-[38px]"
+                              >
+                                Zrušit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveCarRename(car.id)}
+                                className="bg-[#0A84FF] text-white text-xs font-bold px-4 py-2 rounded-xl min-h-[38px]"
+                              >
+                                Uložit
+                              </button>
+                            </div>
                           </div>
                         ) : (
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-start justify-between gap-2">
                             <button
                               type="button"
                               onClick={() => {
                                 setGarage(prev => ({ ...prev, activeCarId: car.id }));
+                                setOpenSections({ specs: false, parts: false, tires: false, deadlines: false, components: false });
                                 setGarageModal(false);
-                                showToast(`🚗 Vybráno: ${car.name}`);
+                                showToast(`${cfg.icon} Vybráno: ${car.name}`);
                               }}
-                              className="text-left flex-1 min-w-0 py-1"
+                              className="text-left flex-1 min-w-0 py-0.5 flex items-start gap-2.5"
                             >
-                              <span className="font-bold text-sm block truncate">
-                                {car.name} {isActive && '✓'}
-                              </span>
-                              <span className="text-xs text-zinc-400 font-mono">
-                                {formatKm(car.odometer.km)} {car.specs.spz ? `• ${car.specs.spz}` : ''}
-                              </span>
+                              <span className="text-lg shrink-0 mt-0.5">{cfg.icon}</span>
+                              <div className="min-w-0 flex-1">
+                                <span className="font-bold text-sm block wrap-anywhere leading-snug">
+                                  {car.name} {isActive && <span className="text-[#0A84FF]">✓</span>}
+                                </span>
+                                <span className="text-xs text-zinc-400 font-mono block wrap-anywhere mt-0.5">
+                                  {cfg.hasCounter ? formatCounter(car.odometer.km, cfg.unit) : cfg.label}
+                                  {car.specs.spz ? ` • ${car.specs.spz}` : ''}
+                                </span>
+                              </div>
                             </button>
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-0.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => { setEditingCarId(car.id); setEditingCarName(car.name); }}
-                                className="p-2.5 text-zinc-400 hover:text-white min-h-[40px]"
-                                title="Přejmenovat"
+                                onClick={() => {
+                                  setEditingCarId(car.id);
+                                  setEditingCarName(car.name);
+                                  setEditingCarType(car.type || 'car');
+                                }}
+                                className="p-2 text-zinc-400 active:text-white min-h-[40px]"
+                                title="Upravit"
                               >
                                 ✏️
                               </button>
                               <button
                                 type="button"
                                 onClick={() => requestDeleteCar(car)}
-                                className="p-2.5 text-[#FF453A] min-h-[40px]"
-                                title="Smazat auto"
+                                className="p-2 text-[#FF453A] min-h-[40px]"
+                                title="Smazat"
                               >
                                 🗑️
                               </button>
@@ -2140,20 +2796,37 @@
                   })}
                 </div>
 
-                <div className="pt-3 border-t border-zinc-800 space-y-2">
-                  <span className="text-xs font-bold text-zinc-400 uppercase block">Přidat další auto</span>
+                <div className="pt-3 border-t border-zinc-800 space-y-2.5">
+                  <span className="text-xs font-bold text-zinc-400 uppercase block">Přidat do garáže</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {Object.values(VEHICLE_TYPES).map(vt => (
+                      <button
+                        key={vt.id}
+                        type="button"
+                        onClick={() => setNewCarType(vt.id)}
+                        className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center gap-2 border min-h-[40px] ${
+                          newCarType === vt.id
+                            ? 'bg-[#0A84FF]/20 border-[#0A84FF] text-white'
+                            : 'bg-black/60 border-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        <span className="text-base">{vt.icon}</span>
+                        <span>{vt.label}</span>
+                      </button>
+                    ))}
+                  </div>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={newCarName}
                       onChange={e => setNewCarName(e.target.value)}
-                      placeholder="Např. Škoda Octavia"
-                      className="flex-1 bg-black border border-zinc-800 rounded-xl px-3 py-2.5 text-white outline-none focus:border-[#0A84FF]"
+                      placeholder={getVehicleConfig(newCarType).placeholder}
+                      className="flex-1 bg-black border border-zinc-800 rounded-xl px-3 py-2.5 text-white outline-none focus:border-[#0A84FF] min-w-0"
                     />
                     <button
                       type="button"
                       onClick={handleAddCar}
-                      className="bg-[#0A84FF] text-white font-bold text-xs px-4 py-2.5 rounded-xl min-h-[44px]"
+                      className="bg-[#0A84FF] text-white font-bold text-xs px-4 py-2.5 rounded-xl min-h-[44px] shrink-0"
                     >
                       Přidat
                     </button>
@@ -2181,80 +2854,83 @@
                   </button>
                 </div>
 
-                <div className="space-y-2">
-                  <span className="text-xs font-bold uppercase text-zinc-400 block">
-                    Interval výměny oleje ({activeCar.name})
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="bg-[#2C2C2E] p-3 rounded-2xl">
-                      <label className="text-[11px] text-zinc-400 block mb-1">Limit km</label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={oilKmLimitDraft}
-                        onChange={e => {
-                          setOilKmLimitDraft(e.target.value);
-                          const v = parseCleanInt(e.target.value);
-                          if (v && v > 0) {
-                            updateActiveCar(c => ({ ...c, oil: { ...c.oil, intervalKm: v } }));
-                          }
-                        }}
-                        onBlur={commitSettingsDrafts}
-                        className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 font-mono font-bold text-white outline-none"
-                      />
-                    </div>
-                    <div className="bg-[#2C2C2E] p-3 rounded-2xl">
-                      <label className="text-[11px] text-zinc-400 block mb-1">Limit (měsíce)</label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={oilMonthsLimitDraft}
-                        onChange={e => {
-                          setOilMonthsLimitDraft(e.target.value);
-                          const v = parseCleanInt(e.target.value);
-                          if (v && v > 0) {
-                            updateActiveCar(c => ({ ...c, oil: { ...c.oil, intervalMonths: v } }));
-                          }
-                        }}
-                        onBlur={commitSettingsDrafts}
-                        className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 font-mono font-bold text-white outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Přepínač sezónního hlídání přezutí pneu */}
-                <div className="bg-[#2C2C2E] p-3.5 rounded-2xl flex items-center justify-between gap-3">
-                  <div>
-                    <span className="text-sm font-bold block">Hlídání přezutí Léto / Zima</span>
-                    <span className="text-[11px] text-zinc-400 block">
-                      Upozorní s předstihem na 1. 11. a 1. 4. (vypněte u celoročních pneu)
+                {vehicleCfg.hasOil && (
+                  <div className="space-y-2">
+                    <span className="text-xs font-bold uppercase text-zinc-400 block wrap-anywhere">
+                      Interval výměny oleje ({activeCar.name})
                     </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="bg-[#2C2C2E] p-3 rounded-2xl">
+                        <label className="text-[11px] text-zinc-400 block mb-1">Limit ({vehicleCfg.unit})</label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={oilKmLimitDraft}
+                          onChange={e => {
+                            setOilKmLimitDraft(e.target.value);
+                            const v = parseCleanInt(e.target.value);
+                            if (v && v > 0) {
+                              updateActiveCar(c => ({ ...c, oil: { ...c.oil, intervalKm: v } }));
+                            }
+                          }}
+                          onBlur={commitSettingsDrafts}
+                          className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 font-mono font-bold text-white outline-none"
+                        />
+                      </div>
+                      <div className="bg-[#2C2C2E] p-3 rounded-2xl">
+                        <label className="text-[11px] text-zinc-400 block mb-1">Limit (měsíce)</label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={oilMonthsLimitDraft}
+                          onChange={e => {
+                            setOilMonthsLimitDraft(e.target.value);
+                            const v = parseCleanInt(e.target.value);
+                            if (v && v > 0) {
+                              updateActiveCar(c => ({ ...c, oil: { ...c.oil, intervalMonths: v } }));
+                            }
+                          }}
+                          onBlur={commitSettingsDrafts}
+                          className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 font-mono font-bold text-white outline-none"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateActiveCar(c => ({
-                        ...c,
-                        seasonalTireReminder: c.seasonalTireReminder === false
-                      }))
-                    }
-                    className={`w-12 h-7 rounded-full p-0.5 shrink-0 transition-colors ${
-                      activeCar.seasonalTireReminder !== false ? 'bg-[#30D158]' : 'bg-zinc-700'
-                    }`}
-                  >
-                    <div
-                      className={`w-6 h-6 rounded-full bg-white transition-transform ${
-                        activeCar.seasonalTireReminder !== false ? 'translate-x-5' : 'translate-x-0'
+                )}
+
+                {vehicleCfg.tireMode === 'seasonal' && (
+                  <div className="bg-[#2C2C2E] p-3.5 rounded-2xl flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-sm font-bold block">Hlídání přezutí Léto / Zima</span>
+                      <span className="text-[11px] text-zinc-400 block">
+                        Upozorní s předstihem na 1. 11. a 1. 4. (vypněte u celoročních pneu)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveCar(c => ({
+                          ...c,
+                          seasonalTireReminder: c.seasonalTireReminder === false
+                        }))
+                      }
+                      className={`w-12 h-7 rounded-full p-0.5 shrink-0 transition-colors ${
+                        activeCar.seasonalTireReminder !== false ? 'bg-[#30D158]' : 'bg-zinc-700'
                       }`}
-                    />
-                  </button>
-                </div>
+                    >
+                      <div
+                        className={`w-6 h-6 rounded-full bg-white transition-transform ${
+                          activeCar.seasonalTireReminder !== false ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                )}
 
                 <div className="pt-3 border-t border-zinc-800 space-y-2.5">
-                  <span className="text-xs font-bold uppercase text-zinc-400 block">Záloha dat (iCloud Drive / Soubory)</span>
+                  <span className="text-xs font-bold uppercase text-zinc-400 block">Záloha celé garáže (iCloud Drive / Soubory)</span>
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    iPhone odděluje paměť Safari a ikony na ploše – používejte aplikaci přímo z plochy a občas uložte zálohu na iCloud Drive.
+                    Data všech vozidel jsou uložena offline přímo ve vašem iPhonu. Doporučujeme občas uložit JSON zálohu do Souborů.
                   </p>
                   <button
                     type="button"
@@ -2282,23 +2958,25 @@
             </div>
           )}
 
-          {/* MODÁL: ZÁPIS TACHOMETRU */}
+          {/* MODÁL: ZÁPIS TACHOMETRU / MOTOHODIN */}
           {kmModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
               <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                  <h3 className="font-bold text-base">Zapsat stav tachometru</h3>
+                  <h3 className="font-bold text-base">
+                    {vehicleCfg.unit === 'Mth' ? 'Zapsat stav motohodin' : 'Zapsat stav tachometru'}
+                  </h3>
                   <button type="button" onClick={() => setKmModal(false)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
                 </div>
                 <div className="space-y-3">
                   <div>
-                    <label className="text-xs text-zinc-400 block mb-1">Aktuální stav (km)</label>
+                    <label className="text-xs text-zinc-400 block mb-1">Aktuální stav ({vehicleCfg.unit})</label>
                     <input
                       type="text"
                       inputMode="numeric"
                       value={kmInput}
                       onChange={e => setKmInput(e.target.value)}
-                      placeholder="Např. 145 200"
+                      placeholder={vehicleCfg.unit === 'Mth' ? 'Např. 125' : 'Např. 185 200'}
                       className="w-full bg-black border border-zinc-700 rounded-xl px-4 py-3 font-mono text-lg font-bold text-white outline-none focus:border-[#0A84FF]"
                     />
                   </div>
@@ -2353,13 +3031,13 @@
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-xs text-zinc-400 block mb-1">Stav km</label>
+                      <label className="text-xs text-zinc-400 block mb-1">Stav ({vehicleCfg.unit})</label>
                       <input
                         type="text"
                         inputMode="numeric"
                         value={oilKmInput}
                         onChange={e => setOilKmInput(e.target.value)}
-                        placeholder="145000"
+                        placeholder={vehicleCfg.unit === 'Mth' ? '125' : '185000'}
                         className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono font-bold text-white outline-none"
                       />
                     </div>
@@ -2409,7 +3087,7 @@
                     </>
                   ) : (
                     <p className="text-xs text-zinc-400">
-                      Upraví stav km a datum poslední výměny oleje bez vytváření duplicitního záznamu v Archivu oprav.
+                      Upraví stav ({vehicleCfg.unit}) a datum poslední výměny oleje bez vytváření duplicitního záznamu v Archivu oprav.
                     </p>
                   )}
                 </div>
@@ -2433,37 +3111,85 @@
                 </div>
                 <div className="space-y-2.5">
                   <div>
-                    <label className="text-xs text-zinc-400 block mb-1">VIN kód</label>
-                    <input type="text" value={specsForm.vin} onChange={e => setSpecsForm({ ...specsForm, vin: e.target.value.toUpperCase() })} placeholder="TMB..." className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
+                    <label className="text-xs text-zinc-400 block mb-1">{vehicleCfg.vinLabel}</label>
+                    <input
+                      type="text"
+                      value={specsForm.vin}
+                      onChange={e => setSpecsForm({ ...specsForm, vin: e.target.value.toUpperCase() })}
+                      placeholder="KNA..."
+                      className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none"
+                    />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-xs text-zinc-400 block mb-1">SPZ</label>
-                      <input type="text" value={specsForm.spz} onChange={e => setSpecsForm({ ...specsForm, spz: e.target.value.toUpperCase() })} placeholder="1AB 2345" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
+                      <label className="text-xs text-zinc-400 block mb-1">{vehicleCfg.spzLabel}</label>
+                      <input
+                        type="text"
+                        value={specsForm.spz}
+                        onChange={e => setSpecsForm({ ...specsForm, spz: activeCar.type === 'machine' ? e.target.value : e.target.value.toUpperCase() })}
+                        placeholder={activeCar.type === 'machine' ? 'Briggs & Stratton' : '4M2 4191'}
+                        className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none"
+                      />
                     </div>
                     <div>
-                      <label className="text-xs text-zinc-400 block mb-1">Specifikace oleje</label>
-                      <input type="text" value={specsForm.oilSpec} onChange={e => setSpecsForm({ ...specsForm, oilSpec: e.target.value })} placeholder="5W-30 (4,5 l)" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
+                      <label className="text-xs text-zinc-400 block mb-1">Tlak v pneu</label>
+                      <input
+                        type="text"
+                        value={specsForm.tirePressure}
+                        onChange={e => setSpecsForm({ ...specsForm, tirePressure: e.target.value })}
+                        placeholder="Např. 2.4 / 2.4 bar"
+                        className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none"
+                      />
                     </div>
                   </div>
-                  <div>
-                    <label className="text-xs text-zinc-400 block mb-1">Tlak v pneumatikách</label>
-                    <input type="text" value={specsForm.tirePressure} onChange={e => setSpecsForm({ ...specsForm, tirePressure: e.target.value })} placeholder="Např. 2.3 vpředu / 2.5 vzadu" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
-                  </div>
-                  <div>
-                    <label className="text-xs text-zinc-400 block mb-1">Rozměr stěračů</label>
-                    <input type="text" value={specsForm.wipers} onChange={e => setSpecsForm({ ...specsForm, wipers: e.target.value })} placeholder="Např. 600 + 450 mm, zadní 330 mm" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  {vehicleCfg.hasOil && (
                     <div>
-                      <label className="text-xs text-zinc-400 block mb-1">Asistence (název)</label>
-                      <input type="text" value={specsForm.assistName} onChange={e => setSpecsForm({ ...specsForm, assistName: e.target.value })} placeholder="Pojišťovna" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
+                      <label className="text-xs text-zinc-400 block mb-1">Specifikace a náplň oleje</label>
+                      <input
+                        type="text"
+                        value={specsForm.oilSpec}
+                        onChange={e => setSpecsForm({ ...specsForm, oilSpec: e.target.value })}
+                        placeholder="Např. 5W-30 ACEA C3 (6,7 l)"
+                        className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none"
+                      />
                     </div>
+                  )}
+                  {vehicleCfg.extraSpecKey && (
                     <div>
-                      <label className="text-xs text-zinc-400 block mb-1">Telefon asistence</label>
-                      <input type="tel" value={specsForm.assistPhone} onChange={e => setSpecsForm({ ...specsForm, assistPhone: e.target.value })} placeholder="+420 1224" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
+                      <label className="text-xs text-zinc-400 block mb-1">{vehicleCfg.extraSpecLabel}</label>
+                      <input
+                        type="text"
+                        value={specsForm[vehicleCfg.extraSpecKey] || ''}
+                        onChange={e => setSpecsForm({ ...specsForm, [vehicleCfg.extraSpecKey]: e.target.value })}
+                        placeholder={vehicleCfg.extraSpecPlaceholder}
+                        className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none"
+                      />
                     </div>
-                  </div>
+                  )}
+                  {vehicleCfg.hasAssist && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-xs text-zinc-400 block mb-1">Asistence (název)</label>
+                        <input
+                          type="text"
+                          value={specsForm.assistName}
+                          onChange={e => setSpecsForm({ ...specsForm, assistName: e.target.value })}
+                          placeholder="Generali"
+                          className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-zinc-400 block mb-1">Telefon asistence</label>
+                        <input
+                          type="tel"
+                          value={specsForm.assistPhone}
+                          onChange={e => setSpecsForm({ ...specsForm, assistPhone: e.target.value })}
+                          placeholder="+420 1224"
+                          className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="flex gap-2 pt-2">
                   <button type="button" onClick={() => setSpecsModal(false)} className="flex-1 py-3 bg-[#2C2C2E] text-zinc-300 rounded-2xl font-bold text-sm">Zrušit</button>
@@ -2504,12 +3230,12 @@
                   </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Poznámka (volitelné)</label>
-                    <input
-                      type="text"
+                    <textarea
+                      rows="2"
                       value={partForm.note}
                       onChange={e => setPartForm({ ...partForm, note: e.target.value })}
-                      placeholder="Např. 4,5 litru / vč. těsnění"
-                      className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none"
+                      placeholder="Např. 6,7 litru / vč. těsnění"
+                      className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none"
                     />
                   </div>
                 </div>
@@ -2534,36 +3260,110 @@
           )}
 
           {/* MODÁL: SADA PNEUMATIK */}
-          {tireModal && (
+          {tireModal && tireModalMeta && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
               <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                  <h3 className="font-bold text-base">{tireModal === 'summer' ? '☀️ Letní pneumatiky' : '❄️ Zimní pneumatiky'}</h3>
+                  <h3 className="font-bold text-base">{tireModalMeta.icon} {tireModalMeta.label}</h3>
                   <button type="button" onClick={() => setTireModal(null)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
                 </div>
+                <p className="text-xs text-zinc-400">
+                  Všechna pole jsou volitelná – co nevyplníte, nebude v přehledu zabírat místo.
+                </p>
                 <div className="space-y-3">
                   <div>
-                    <label className="text-xs text-zinc-400 block mb-1">Značka a model</label>
-                    <input type="text" value={tireForm.brand} onChange={e => setTireForm({ ...tireForm, brand: e.target.value })} placeholder="Např. Continental PremiumContact 7" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
+                    <label className="text-xs text-zinc-400 block mb-1">Značka a model (volitelné)</label>
+                    <input
+                      type="text"
+                      value={tireForm.brand}
+                      onChange={e => setTireForm({ ...tireForm, brand: e.target.value })}
+                      placeholder="Např. Continental"
+                      className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none"
+                    />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-xs text-zinc-400 block mb-1">Rozměr a indexy</label>
-                      <input type="text" value={tireForm.size} onChange={e => setTireForm({ ...tireForm, size: e.target.value })} placeholder="225/45 R17 91Y" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
+                      <label className="text-xs text-zinc-400 block mb-1">Rozměr (volitelné)</label>
+                      <input
+                        type="text"
+                        value={tireForm.size}
+                        onChange={e => setTireForm({ ...tireForm, size: e.target.value })}
+                        placeholder="235/65 R17 104T"
+                        className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none"
+                      />
                     </div>
                     <div>
                       <label className="text-xs text-zinc-400 block mb-1">Rok výroby / DOT</label>
-                      <input type="text" inputMode="numeric" value={tireForm.dot} onChange={e => setTireForm({ ...tireForm, dot: e.target.value })} placeholder="2023 nebo 1423" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={tireForm.dot}
+                        onChange={e => setTireForm({ ...tireForm, dot: e.target.value })}
+                        placeholder="2023 nebo 1423"
+                        className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none"
+                      />
                     </div>
                   </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Poznámka (vzorek, disky, uskladnění)</label>
-                    <input type="text" value={tireForm.note} onChange={e => setTireForm({ ...tireForm, note: e.target.value })} placeholder="Např. Vzorek 6.5 mm, ALU disky" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
+                    <input
+                      type="text"
+                      value={tireForm.note}
+                      onChange={e => setTireForm({ ...tireForm, note: e.target.value })}
+                      placeholder="Např. Vzorek 6.5 mm, ALU disky"
+                      className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none"
+                    />
                   </div>
                 </div>
                 <div className="flex gap-2 pt-2">
+                  {(tireForm.brand || tireForm.size || tireForm.dot || tireForm.note) && (
+                    <button
+                      type="button"
+                      onClick={() => requestClearTireSet(tireModalMeta.key, tireModalMeta.label)}
+                      className="py-3 px-3.5 bg-[#FF453A]/20 text-[#FF453A] rounded-2xl font-bold text-sm"
+                    >
+                      Vymazat
+                    </button>
+                  )}
                   <button type="button" onClick={() => setTireModal(null)} className="flex-1 py-3 bg-[#2C2C2E] text-zinc-300 rounded-2xl font-bold text-sm">Zrušit</button>
                   <button type="button" onClick={saveTireModal} className="flex-1 py-3 bg-[#0A84FF] text-white rounded-2xl font-bold text-sm">Uložit</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* MODÁL: SCHVÁLENÉ ROZMĚRY KOL A PNEU Z TP */}
+          {wheelsModal && (
+            <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
+              <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
+                <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                  <h3 className="font-bold text-base">📄 Schválená kola a pneu (z TP)</h3>
+                  <button type="button" onClick={() => setWheelsModal(false)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
+                </div>
+                <div className="space-y-2">
+                  <label className="text-xs text-zinc-400 block">
+                    Povolené kombinace ráfků a pneumatik z velkého techničáku (každý rozměr můžete napsat na nový řádek):
+                  </label>
+                  <textarea
+                    rows="5"
+                    value={wheelsInput}
+                    onChange={e => setWheelsInput(e.target.value)}
+                    placeholder={'7.0J x 17 ET41 – 235/65 R17 104T\n7.0J x 18 ET41 – 235/60 R18 103H'}
+                    className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-sm text-white outline-none focus:border-[#0A84FF]"
+                  />
+                </div>
+                <div className="flex gap-2 pt-2">
+                  {activeCar.tires.approvedWheels && (
+                    <button
+                      type="button"
+                      onClick={requestClearApprovedWheels}
+                      className="py-3 px-3.5 bg-[#FF453A]/20 text-[#FF453A] rounded-2xl font-bold text-sm"
+                    >
+                      Vymazat
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setWheelsModal(false)} className="flex-1 py-3 bg-[#2C2C2E] text-zinc-300 rounded-2xl font-bold text-sm">Zrušit</button>
+                  <button type="button" onClick={saveWheelsModal} className="flex-1 py-3 bg-[#0A84FF] text-white rounded-2xl font-bold text-sm">Uložit</button>
                 </div>
               </div>
             </div>
@@ -2611,12 +3411,14 @@
             </div>
           )}
 
-          {/* MODÁL: BATERIE / ROZVODY */}
+          {/* MODÁL: BATERIE / ROZVODY / ŘETĚZ */}
           {componentModal && (
             <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
               <div className="w-full max-w-sm bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-5 space-y-4 max-h-[88vh] overflow-y-auto modal-sheet">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                  <h3 className="font-bold text-base">{componentModal === 'battery' ? '🔋 Autobaterie' : '⚙️ Rozvody motoru'}</h3>
+                  <h3 className="font-bold text-base">
+                    {componentModal === 'battery' ? '🔋 Baterie' : `${vehicleCfg.timingIcon} ${vehicleCfg.timingTitle}`}
+                  </h3>
                   <button type="button" onClick={() => setComponentModal(null)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
                 </div>
 
@@ -2624,7 +3426,7 @@
                   <div className="space-y-3">
                     <div>
                       <label className="text-xs text-zinc-400 block mb-1">Značka a parametry</label>
-                      <input type="text" value={batteryForm.brand} onChange={e => setBatteryForm({ ...batteryForm, brand: e.target.value })} placeholder="Např. Varta Silver Dynamic 74Ah" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
+                      <input type="text" value={batteryForm.brand} onChange={e => setBatteryForm({ ...batteryForm, brand: e.target.value })} placeholder="Např. Varta Silver Dynamic 95Ah" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
@@ -2646,7 +3448,7 @@
                         onChange={e => setTimingForm({ ...timingForm, hasInterval: e.target.checked })}
                         className="w-5 h-5 rounded accent-[#0A84FF]"
                       />
-                      <span>Hlídání intervalu výměny (řemen / předepsaný limit)</span>
+                      <span>{vehicleCfg.timingCheckboxLabel}</span>
                     </label>
                     {timingForm.hasInterval && (
                       <>
@@ -2656,13 +3458,13 @@
                             <input type="date" value={timingForm.changedDate} onChange={e => setTimingForm({ ...timingForm, changedDate: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
                           </div>
                           <div>
-                            <label className="text-xs text-zinc-400 block mb-1">Při stavu (km)</label>
+                            <label className="text-xs text-zinc-400 block mb-1">Při stavu ({vehicleCfg.unit})</label>
                             <input type="text" inputMode="numeric" value={timingForm.changedKm ?? ''} onChange={e => setTimingForm({ ...timingForm, changedKm: e.target.value })} placeholder="120000" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
                           </div>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <label className="text-xs text-zinc-400 block mb-1">Interval (km)</label>
+                            <label className="text-xs text-zinc-400 block mb-1">Interval ({vehicleCfg.unit})</label>
                             <input type="text" inputMode="numeric" value={timingForm.intervalKm} onChange={e => setTimingForm({ ...timingForm, intervalKm: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
                           </div>
                           <div>
@@ -2673,8 +3475,8 @@
                       </>
                     )}
                     <div>
-                      <label className="text-xs text-zinc-400 block mb-1">Poznámka (vodní pumpa, sada...)</label>
-                      <input type="text" value={timingForm.note || ''} onChange={e => setTimingForm({ ...timingForm, note: e.target.value })} placeholder="Např. Sada INA vč. vodní pumpy" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
+                      <label className="text-xs text-zinc-400 block mb-1">Poznámka</label>
+                      <input type="text" value={timingForm.note || ''} onChange={e => setTimingForm({ ...timingForm, note: e.target.value })} placeholder="Např. Motor D4HB – rozvodový řetěz" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
                     </div>
                   </div>
                 )}
@@ -2700,11 +3502,13 @@
                     <label className="text-xs text-zinc-400 block mb-1">Co je potřeba udělat</label>
                     <input type="text" value={planForm.title} onChange={e => setPlanForm({ ...planForm, title: e.target.value })} placeholder="Např. Zadní brzdové destičky" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="text-xs text-zinc-400 block mb-1">Při stavu km (volit.)</label>
-                      <input type="text" inputMode="numeric" value={planForm.targetKm} onChange={e => setPlanForm({ ...planForm, targetKm: e.target.value })} placeholder="160000" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
-                    </div>
+                  <div className={`grid ${vehicleCfg.hasCounter ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                    {vehicleCfg.hasCounter && (
+                      <div>
+                        <label className="text-xs text-zinc-400 block mb-1">Při stavu {vehicleCfg.unit} (volit.)</label>
+                        <input type="text" inputMode="numeric" value={planForm.targetKm} onChange={e => setPlanForm({ ...planForm, targetKm: e.target.value })} placeholder={vehicleCfg.unit === 'Mth' ? '150' : '200000'} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
+                      </div>
+                    )}
                     <div>
                       <label className="text-xs text-zinc-400 block mb-1">Odhad ceny (Kč)</label>
                       <input type="text" inputMode="numeric" value={planForm.estimatedCost} onChange={e => setPlanForm({ ...planForm, estimatedCost: e.target.value })} placeholder="3500" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
@@ -2712,10 +3516,22 @@
                   </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Poznámka</label>
-                    <input type="text" value={planForm.note} onChange={e => setPlanForm({ ...planForm, note: e.target.value })} placeholder="Kód dílu, servis..." className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
+                    <textarea rows="2" value={planForm.note} onChange={e => setPlanForm({ ...planForm, note: e.target.value })} placeholder="Kód dílu, servis..." className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none" />
                   </div>
                 </div>
                 <div className="flex gap-2 pt-2">
+                  {planModal.mode === 'edit' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const found = activeCar.plannedTasks.find(t => t.id === planModal.id);
+                        if (found) requestDeletePlan(found);
+                      }}
+                      className="py-3 px-4 bg-[#FF453A]/20 text-[#FF453A] rounded-2xl font-bold text-sm"
+                    >
+                      Smazat
+                    </button>
+                  )}
                   <button type="button" onClick={() => setPlanModal(null)} className="flex-1 py-3 bg-[#2C2C2E] text-zinc-300 rounded-2xl font-bold text-sm">Zrušit</button>
                   <button type="button" onClick={savePlanModal} className="flex-1 py-3 bg-[#0A84FF] text-white rounded-2xl font-bold text-sm">Uložit</button>
                 </div>
@@ -2731,17 +3547,19 @@
                   <h3 className="font-bold text-base">Dokončit a přesunout do archivu</h3>
                   <button type="button" onClick={() => setCompletePlanModal(null)} className="text-zinc-400 p-2 text-lg font-bold">✕</button>
                 </div>
-                <p className="text-sm font-bold text-[#30D158]">{completePlanModal.title}</p>
+                <p className="text-sm font-bold text-[#30D158] wrap-anywhere">{completePlanModal.title}</p>
                 <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className={`grid ${vehicleCfg.hasCounter ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
                     <div>
                       <label className="text-xs text-zinc-400 block mb-1">Datum</label>
                       <input type="date" value={completeForm.date} onChange={e => setCompleteForm({ ...completeForm, date: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
                     </div>
-                    <div>
-                      <label className="text-xs text-zinc-400 block mb-1">Stav km</label>
-                      <input type="text" inputMode="numeric" value={completeForm.km} onChange={e => setCompleteForm({ ...completeForm, km: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
-                    </div>
+                    {vehicleCfg.hasCounter && (
+                      <div>
+                        <label className="text-xs text-zinc-400 block mb-1">Stav ({vehicleCfg.unit})</label>
+                        <input type="text" inputMode="numeric" value={completeForm.km} onChange={e => setCompleteForm({ ...completeForm, km: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Skutečná cena (Kč)</label>
@@ -2749,7 +3567,7 @@
                   </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Poznámka</label>
-                    <input type="text" value={completeForm.note} onChange={e => setCompleteForm({ ...completeForm, note: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
+                    <textarea rows="2" value={completeForm.note} onChange={e => setCompleteForm({ ...completeForm, note: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2 text-white outline-none" />
                   </div>
                 </div>
                 <div className="flex gap-2 pt-2">
@@ -2773,15 +3591,17 @@
                     <label className="text-xs text-zinc-400 block mb-1">Úkon / oprava</label>
                     <input type="text" value={historyForm.title} onChange={e => setHistoryForm({ ...historyForm, title: e.target.value })} placeholder="Např. Výměna brzdové kapaliny" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className={`grid ${vehicleCfg.hasCounter ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
                     <div>
                       <label className="text-xs text-zinc-400 block mb-1">Datum</label>
                       <input type="date" value={historyForm.date} onChange={e => setHistoryForm({ ...historyForm, date: e.target.value })} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 text-white outline-none" />
                     </div>
-                    <div>
-                      <label className="text-xs text-zinc-400 block mb-1">Stav km</label>
-                      <input type="text" inputMode="numeric" value={historyForm.km} onChange={e => setHistoryForm({ ...historyForm, km: e.target.value })} placeholder="145000" className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
-                    </div>
+                    {vehicleCfg.hasCounter && (
+                      <div>
+                        <label className="text-xs text-zinc-400 block mb-1">Stav ({vehicleCfg.unit})</label>
+                        <input type="text" inputMode="numeric" value={historyForm.km} onChange={e => setHistoryForm({ ...historyForm, km: e.target.value })} placeholder={vehicleCfg.unit === 'Mth' ? '125' : '185000'} className="w-full bg-black border border-zinc-700 rounded-xl px-3 py-2.5 font-mono text-white outline-none" />
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Cena (Kč)</label>
@@ -2812,12 +3632,12 @@
             </div>
           )}
 
-          {/* MODÁL: POTVRZOVACÍ DIALOG */}
+          {/* MODÁL: POTVRZOVACÍ DIALOG PŘED KAŽDÝM SMAZÁNÍM / PŘEPSÁNÍM */}
           {confirmDialog && (
             <div className="fixed inset-0 z-[60] bg-black/85 flex items-center justify-center p-4">
               <div className="w-full max-w-xs bg-[#1C1C1E] border border-zinc-800 rounded-3xl p-6 text-center space-y-4">
-                <h3 className="font-bold text-lg">{confirmDialog.title}</h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">{confirmDialog.text}</p>
+                <h3 className="font-bold text-lg wrap-anywhere">{confirmDialog.title}</h3>
+                <p className="text-xs text-zinc-400 leading-relaxed wrap-anywhere">{confirmDialog.text}</p>
                 <div className="flex gap-2.5 pt-1">
                   <button
                     type="button"
